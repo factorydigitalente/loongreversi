@@ -1,0 +1,3426 @@
+<!DOCTYPE html>
+<!-- 黒白龍棋（こくびゃくりゅうき、くろしろりゅうき、ヘイバイロンチー） -->
+<!-- Loong Reversi（ローンリバーシ、ルーンリバーシ） -->
+<!-- ver20260219 -->
+<!-- Copyright (C) 2026 Factory Digital Entertainment. All rights reserved. -->
+<!-- このゲーム及び、ゲーム内の使用楽曲の著作権は全て、ファクトリー・デジタル・エンターテインメントおよび矢崎大信が有します。 -->
+<!-- 上記の著作権者に無断で、これらの著作物を出版・放送・演奏・複製・公開に使用することを禁じます。 -->
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>黒白龍棋：Loong Reversi</title>
+<style>
+/* ===============================
+   ページ全体（背景・文字の基本設定）
+   =============================== */
+body{
+  /* 画面上部を少し明るくした円形グラデーション背景（少し明るめに調整） */
+  background: radial-gradient(circle at top, #2a2a2a, #000);
+  color: #fff;                 /* 文字色は白 */
+  font-family: sans-serif;     /* 標準的で読みやすいフォント */
+  text-align: center;          /* 文字を中央揃え */
+  /* ブラウザ標準の余白を消す */
+  margin: 0;
+  padding: 0;
+  position: relative;          /* overlay 用の基準 */
+}
+
+/* ===============================
+   ゲーム盤面専用：明るく補正
+   =============================== */
+#game-board {
+  position: relative;
+  z-index: 1;                  /* overlay の下に表示 */
+  background-color: rgba(255,255,255,0.03); /* ごく薄い白で明るさ補正 */
+  filter: brightness(1.05);    /* 盤面全体を少し明るく */
+  transition: filter 0.5s ease, background-color 0.5s ease;
+}
+
+/* フェーズ2（盤面拡張時）の背景 */
+body.phase2{
+  background: url("picture_phase2.jpg") center / cover no-repeat fixed;
+}
+
+/* フェーズ2中：overlay を表示 */
+body.phase2::before{
+  content:"";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+
+  /* フェーズ2用：背景を暗転させる円形グラデーション（透明度を下げて明るめに） */
+  background: radial-gradient(
+    circle at top,
+    rgba(0,0,0,0.08),
+    rgba(0,0,0,0.25)
+  );
+
+  opacity: 1;
+  transition: opacity 1.2s ease;
+}
+
+/* フェーズ2解除時：暗転 overlay をフェードアウト */
+body::before{
+  opacity: 0;
+}
+
+
+/* ==========================================
+   盤面および「石」の重量化設定（最終整理版）
+   ========================================== */
+canvas {
+  /* 1. 盤面の基本色：明るく深みのある緑 */
+  background: #27ae60; 
+  
+  /* 2. 枠線の定義：少し明るい黒で高級感を出す */
+  border: 4px solid #2a2a2a;
+  border-radius: 8px;
+  
+  /* 3. 配置設定 */
+  display: block;
+  margin: 30px auto;
+
+  /* 4. 盤面自体のシャドウ：
+     insetで盤面の溝（奥行き）を、外側のshadowで「重い板」の存在感を表現
+  */
+  box-shadow:
+    inset 0 0 20px rgba(0, 0, 0, 0.3),
+    0 10px 40px rgba(0, 0, 0, 0.5);
+
+  /* 5. 石に「硬度」と「厚み」を与えるフィルター：
+     - contrast: 表面をパキッとさせる
+     - drop-shadow(左上・白): 極細の光沢エッジ
+     - drop-shadow(右下1・黒): ぼかし無しの厚み表現
+     - drop-shadow(右下2・黒): 盤面への沈み込み
+  */
+  filter: 
+    contrast(1.4)
+    drop-shadow(-0.5px -0.5px 0px rgba(255, 255, 255, 0.6))
+    drop-shadow(1px 1px 0px rgba(0, 0, 0, 1))
+    drop-shadow(1.5px 2px 1px rgba(0, 0, 0, 0.8));
+
+  /* 6. アニメーション設定 */
+  transition: 
+    transform 1.2s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.8s ease,
+    box-shadow 0.8s ease;
+}
+
+/* 共通UIの余白 */
+#menu,#info,#phase,#passReason,#bgmBtn{margin:4px;}
+/* ボタン共通スタイル */
+button{
+  margin:4px;
+  padding:6px 10px;
+
+  /* マウスを乗せたとき指カーソル */
+  cursor:pointer;
+}
+/* ===============================
+   パス表示（画面中央に大きく表示）
+   =============================== */
+#passOverlay{
+  /* 画面全体を覆う */
+  position:fixed;
+  inset:0;
+
+  /* 半透明の黒背景 */
+  background:rgba(0,0,0,0.6);
+
+  /* 文字設定 */
+  color:white;
+  font-size:64px;
+
+  /* 中央に文字を配置 */
+  display:flex;
+  align-items:center;
+  justify-content:center;
+
+  /* 初期状態は見えない */
+  opacity:0;
+
+  /* 表示中でもクリックを受け取らない */
+  pointer-events:none;
+
+  /* 表示・非表示をなめらかに */
+  transition:opacity .5s;
+}
+/* showクラスが付くと表示される */
+#passOverlay.show{opacity:1;}
+/* ===============================
+   ルール説明オーバーレイ
+   =============================== */
+#ruleOverlay{
+  position:fixed;
+  inset:0;
+  background:rgba(0,0,0,0.7);
+
+  /* 初期状態は非表示 */
+  display:none;
+
+  /* 中央寄せ */
+  align-items:center;
+  justify-content:center;
+
+  /* 他のUIより前に出す */
+  z-index:10;
+}
+/* ルール説明の箱 */
+#ruleBox{
+  background:#2a2a2a;
+  border:2px solid #555;
+  max-width:600px;
+  width:90%;
+  padding:16px;
+
+  /* 左揃えの文章 */
+  text-align:left;
+  line-height:1.6;
+}
+/* ルール内見出し */
+#ruleBox h2,
+#ruleBox h3{
+  text-align:center;
+  margin-top:0;
+}
+
+/* ルール内ボタン */
+#ruleBox button{
+  display:block;
+  margin:12px auto 0;
+}
+/* ===============================
+   上部UI（スコア・ターン表示）
+   =============================== */
+#ui-container {
+  width: 100%;
+  max-width: 600px;
+
+  /* 中央寄せ */
+  margin: 8px auto;
+
+  /* スマホで端にくっつかないように */
+  padding: 0 10px;
+
+  /* paddingを含めてサイズ計算 */
+  box-sizing: border-box;
+}
+/* スコア・ターンの1行UI */
+.info-row {
+  /* 横並び */
+  display: flex;
+
+  /* 縦方向中央 */
+  align-items: center;
+
+  background: #222;
+  padding: 10px 12px;
+
+  /* 角丸 */
+  border-radius: 12px;
+
+  /* 枠線 */
+  border: 1px solid #444;
+}
+/* スコア表示 */
+.score-box {
+  font-weight: bold;
+  flex: 0 0 auto;
+}
+/* ターン表示 */
+.turn-box {
+  color: #daa520;
+  font-weight: bold;
+  flex: 0 0 auto;
+  margin-left: 12px;
+}
+/* フェーズ表示ラベル */
+#phase-label {
+  font-size: 0.75em;
+  padding: 3px 10px;
+  border-radius: 15px;
+  /* フェーズ1用カラー（JSで変更される） */
+  background: #004433;
+  border: 1px solid #00ffcc;
+  color: #00ffcc;
+  flex: 0 0 auto;
+  margin-left: 12px;
+}
+/* ===============================
+   タイトル
+   =============================== */
+h1 {
+  /* 少しクラシックな雰囲気 */
+  font-family: "Georgia", "Times New Roman", serif;
+
+  /* 文字間を広げる */
+  letter-spacing: 0.08em;
+
+  /* 光るテキスト */
+  text-shadow: 0 0 12px rgba(0,255,180,0.4);
+}
+
+/* ==========================================
+   PHASE 2：龍覚醒による質量強化
+   ========================================= */
+body.phase2 canvas {
+  transform: translateY(-8px) scale(1.02);
+  
+  box-shadow:
+    inset 0 0 25px rgba(0, 0, 0, 0.6),
+    0 20px 50px rgba(0, 0, 0, 0.6),
+    0 0 25px rgba(255, 100, 0, 0.15);
+
+  /* フェーズ2：光の対比をさらに強め、石の「硬度」を最大化する */
+  filter: 
+    contrast(1.4)
+    drop-shadow(-1.5px -2px 1px rgba(255, 255, 255, 0.6))
+    drop-shadow(3px 4px 2.5px rgba(0, 0, 0, 0.95));
+}
+
+/* 盤面を置く土台（親要素）も少し暗くして、盤面の存在感を強調 */
+#board-container {
+  background: radial-gradient(circle at center, rgba(0,0,0,0) 0%, rgba(0,0,0,0.4) 100%);
+  padding: 20px;
+}
+
+/* ===============================
+   ロゴ画像（共通）
+   =============================== */
+.logo-title {
+  margin: 12px 0;
+}
+
+/* ロゴ画像本体 */
+.logo-img {
+  width: 100%;
+  max-width: 200px;   /* ← 通常画面での最大幅（h1相当） */
+  height: auto;       /* 縦横比を維持（1280x670 → 自動縮小） */
+  display: block;
+  margin: 0 auto;
+
+  /* ほんのり発光（元の text-shadow の代替） */
+  filter: drop-shadow(0 0 12px rgba(0,255,180,0.35));
+}
+/* フェーズ2でロゴも覚醒風味 */
+body.phase2 .logo-img {
+  filter: drop-shadow(0 0 18px rgba(255,120,0,0.6));
+}
+/* ===============================
+   モーダル内ロゴ（少し小さめ）
+   =============================== */
+.modal-logo .logo-img {
+  max-width: 280px;   /* ← h2相当 */
+}
+/* ===============================
+   STORYモーダル専用：ロゴ拡大
+   =============================== */
+#storyModal .modal-logo .logo-img {
+  max-width: 520px;   /* ← 大きめ */
+}
+/* ===============================
+   スタート時モーダル（盤面の上に被さる初期メッセージ画面）
+   =============================== */
+/* モーダル外枠：龍の画像を表示 */
+#startModal {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: #000 url("picture_title.png") no-repeat center center; /* 背景に龍を設定 */
+  background-size: cover;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 1000;
+
+  overflow-y: auto;
+  padding: 20px 0;
+  box-sizing: border-box;
+}
+
+#startModal .modal-box {
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+/* モーダルの中身（枠内の領域）：ここを透過させる */
+.modal-box {
+  /* 背景を黒の70%透過にする */
+  background: rgba(0, 0, 0, 0.7); 
+  
+  /* 重要：背後の龍をぼかして文字を読みやすくする */
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+
+  padding: 30px;
+  border-radius: 20px;
+  border: 1px solid rgba(212, 175, 55, 0.5); /* 金色の半透明枠線 */
+  color: #fff;
+  text-align: center;
+  max-width: 400px; /* 横幅を制限して中央に寄せる */
+  box-shadow: 0 0 30px rgba(0, 0, 0, 0.8);
+}
+/* モーダル内ボタン */
+.modal-box button{
+  width:100%;
+  margin-top:12px;
+  padding:10px;
+  font-size:1em;
+  font-weight:bold;
+}
+.tm{
+  font-size: 0.38em; /* 小さく */
+  position: relative;
+  top: -0.15em;     /* ← ここが肝。一般的なTM位置 */
+  margin-left: 4px; /* 少し間隔 */
+  opacity: 0.8; /* 目立ちすぎない */
+  font-weight: normal;
+  /* Windows・macOS・iOS・Android ほぼ全部対応 */
+  font-family: -apple-system, BlinkMacSystemFont,
+               "Segoe UI", "Hiragino Kaku Gothic ProN",
+               "Yu Gothic", "Noto Sans JP",
+               Arial, sans-serif;
+}
+/* モーダル背景画像にモーダルが同化しないように調整 */
+.modal-content {
+  /* 背景を黒の70%透過にする（0.7の部分で透け具合を調整） */
+  background: rgba(0, 0, 0, 0.7); 
+  
+  /* 背後の龍の画像を少しぼかすと、文字が圧倒的に読みやすくなります */
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px); /* Safari対応 */
+
+  padding: 40px;
+  border-radius: 20px;
+  border: 1px solid rgba(212, 175, 55, 0.4); /* 枠線も少し透けた金色に */
+  
+  /* 中身を中央寄せにする */
+  text-align: center;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+
+
+/* 対戦形式選択のブロック */
+.modal-option {
+  margin-bottom: 1.5em; /* 1.5行分程度の空行を作る */
+}
+
+/* ついでにスペシャルモードのブロックも調整 */
+.modal-special {
+  margin-bottom: 2em; /* ボタンとの間も少し空けるとバランスが良いです */
+  color: #ffcc00;     /* テキスト色 */
+  font-weight: bold;
+}
+
+/* チェックボックスとラベルの細かい調整 */
+.modal-special label {
+  cursor: pointer;
+  display: inline-block;
+  line-height: 1.6;
+}
+
+/* ===============================
+   煙霧メッセージ（ui-container内）
+   =============================== */
+.fog-message{
+  flex: 1;                    /* 中央の可変領域 */
+  text-align: center;
+
+  font-size: 1em;          /* turn-box と同サイズ */
+  font-weight: bold;       /* 太字 */
+  letter-spacing: 0.05em;  /* 太字なので少し詰める */
+
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ① 予兆 */
+.fog-message.warning{
+  color: #c0c0c0;
+  text-shadow: 0 0 6px rgba(200,200,200,0.25);
+}
+
+/* ② 煙霧中 */
+.fog-message.active{
+  color: #ffcc66;
+  text-shadow: 0 0 10px rgba(255,180,80,0.7);
+}
+
+/* ③ 解除 */
+.fog-message.clear{
+  color: #88ccff;
+  text-shadow: 0 0 8px rgba(120,180,255,0.6);
+}
+
+/* 煙霧メッセージの表示中 */
+.fog-message.show{
+  opacity: 1;
+  /* 煙霧メッセージは1.2秒周期で点滅 */
+  animation: fogBlink 1.2s ease-in-out infinite;
+}
+
+/* 煙霧が晴れた時は煙霧メッセージの点滅を弱める */
+.fog-message.clear.show{
+  animation-duration: 2s;
+}
+
+/* 煙霧メッセージの点滅アニメーション */
+@keyframes fogBlink{
+  0%   { opacity: 1; }
+  50%  { opacity: 0.3; }
+  100% { opacity: 1; }
+}
+
+
+/* 盤面に重ねる勝敗メッセージ */
+#resultOverlay {
+  position: absolute;
+  font-size: 5em;
+  font-weight: bold;
+  color: rgb(100, 255, 100); /* 明るい緑色 */
+  text-shadow: 0 0 10px rgba(100, 255, 100, 0.9); /* 緑系の光沢 */
+  visibility: hidden;  /* 初期状態では非表示 */
+  opacity: 0;
+  transition: opacity 0.5s;
+}
+
+#resultOverlay.show {
+  visibility: visible;
+  opacity: 1;
+}
+
+/* 勝敗メッセージのz-index調整 */
+#result {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 2em;
+  color: #fff;
+  text-align: center;
+  z-index: 9999; /* 最前面に表示 */
+}
+
+/* 戻るボタンのスタイル */
+.return-btn {
+  position: fixed; /* 固定位置 */
+  top: 10px;       /* 画面の上端から10px */
+  right: 10px;     /* 画面の右端から10px */
+  width: 50px;     /* ボタンのサイズ */
+  height: 50px;
+  cursor: pointer; /* マウスカーソルが手のひらに変わる */
+  z-index: 1000;   /* 他の要素より手前に表示 */
+}
+
+/* 物語用モーダルの内容を調整（半透明・磨りガラス仕様） */
+.story-content {
+  max-width: 80%;
+  max-height: 80vh;
+  overflow-y: auto; /* 長文なのでスクロール可能に */
+  
+  /* 透明度を 0.95 から 0.6 に下げて透かせる */
+  background: rgba(15, 15, 15, 0.6); 
+  
+  /* 背景をぼかして文字を読みやすくする（グラスモーフィズム） */
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px); /* Safari用 */
+
+  /* 枠線を少し半透明にして背景に馴染ませる */
+  border: 1px solid rgba(212, 175, 55, 0.6); 
+  
+  padding: 30px;
+  text-align: left; /* 物語は左揃えが基本 */
+  
+  /* 角を少し丸めて、外側に柔らかい影をつける */
+  border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+
+
+/* ===============================
+   物語用モーダル（最前面に表示）
+   =============================== */
+#storyModal {
+  /* 画面全体を覆う設定 */
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1100; 
+  
+  /* --- 背景画像の設定 --- */
+  /* linear-gradientを重ねることで、画像自体を明るくブーストします */
+  background-image: 
+    linear-gradient(rgba(255,255,255,0.2), rgba(255,255,255,0.2)), 
+    url("picture_story.jpg");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+
+  /* 余計なブレンドモードや親へのフィルターは削除 */
+  background-color: transparent; 
+
+  /* 中身を中央に配置 */
+  display: none; /* JSで flex に切り替わる */
+  justify-content: center;
+  align-items: center;
+
+  /* じわっと表示させるアニメーション */
+  animation: modalFadeIn 0.8s ease-out;
+}
+/* フェードインの定義 */
+@keyframes modalFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* 物語用モーダルの内容（透過・磨りガラス仕様） */
+.story-content {
+  max-width: 80%;
+  max-height: 80vh;
+  overflow-y: auto;
+
+  /* 透明度を 0.8 に下げて透かせる */
+  background: rgba(15, 15, 15, 0.8) !important;
+
+  /* 背後をぼかす（グラスモーフィズム） */
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px); /* Safari/iOS用 */
+
+  /* 金枠も少し半透明にして馴染ませる */
+  border: 1px solid rgba(212, 175, 55, 0.6);
+  
+  padding: 40px;
+  text-align: left;
+  border-radius: 15px; 
+  
+  /* 影を少し広げて、浮遊感を出す */
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.8);
+}
+
+/* 戻るボタンを中央に配置するための調整 */
+.story-content button {
+  display: block;
+  margin: 30px auto 0;
+  padding: 10px 40px;
+  background: #333;
+  color: #fff;
+  border: 1px solid #d4af37;
+  cursor: pointer;
+  font-weight: bold;
+}
+
+.story-content button:hover {
+  background: #444;
+}
+
+/* 物語ボタン専用：一回り小さくする設定 */
+.btn-story {
+  font-size: 0.8rem !important;    /* 文字を小さく（標準は1rem程度） */
+  padding: 5px 15px !important;    /* 上下の余白を削ってボタンを薄く */
+  margin-top: 10px;                /* 他の要素との間隔調整 */
+  letter-spacing: 1px;             /* 文字間隔を少し詰めて繊細に */
+  opacity: 0.8;                    /* 少し透かすことでメインボタンより控えめに */
+  transition: opacity 0.3s;
+}
+
+.btn-story:hover {
+  opacity: 1;                      /* ホバーした時だけ明るく */
+  transform: scale(1.02);          /* 少しだけ大きくして反応を出す */
+}
+
+#storyText {
+  white-space: pre-wrap; /* 改行を反映 */
+  line-height: 1.9;
+  font-family: serif;
+  color: #eee;
+}
+
+/* ===============================
+   多言語カラー演出
+   4行1セット構造を崩さないこと
+   =============================== */
+
+/* 英語（1行目, 5行目, 9行目...） */
+#storyText br:nth-of-type(4n+0),
+#storyText {
+  /* 基準色は英語なので変更なし */
+}
+
+/* 2行目：简体字（淡金） */
+#storyText span.lang-zhcn {
+  color: #f0d78a;
+}
+
+/* 3行目：繁体字（淡青） */
+#storyText span.lang-zhtw {
+  color: #9fd8ff;
+}
+
+/* 4行目：日本語（淡緑） */
+#storyText span.lang-ja {
+  color: #a8ffb0;
+}
+
+/* ---------------------------------
+   難易度セレクターのスタイル
+   --------------------------------- */
+.difficulty-section {
+  margin: 25px 0;
+  user-select: none;
+}
+.selector-label {
+  color: #88aa99;
+  font-size: 0.8rem;
+  letter-spacing: 2px;
+  margin-bottom: 8px;
+  font-weight: bold;
+}
+.horizontal-selector {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+}
+/* 画像ボタン共通 */
+.nav-btn {
+  width: 30px;
+  height: auto;
+  cursor: pointer;
+  transition: transform 0.1s, filter 0.2s;
+  filter: drop-shadow(0 0 2px rgba(0, 255, 204, 0.4));
+}
+.nav-btn:hover {
+  transform: scale(1.1);
+  filter: drop-shadow(0 0 8px rgba(0, 255, 204, 0.8)) brightness(1.2);
+}
+.nav-btn:active {
+  transform: scale(0.9);
+}
+
+/* 煙霧モードセレクター用の小さいボタン設定 */
+.nav-btn.btn-small {
+  width: 25px; /* 標準の30pxから25pxへ一回り縮小 */
+  filter: drop-shadow(0 0 1px rgba(0, 187, 255, 0.3)); /* 影も少し控えめに */
+}
+
+/* ホバー時の拡大率も本体に合わせて微調整（必要なら） */
+.nav-btn.btn-small:hover {
+  transform: scale(1.1);
+  filter: drop-shadow(0 0 5px rgba(0, 187, 255, 0.6)) brightness(1.1);
+}
+
+/* 中央のテキストエリア */
+.difficulty-card {
+  width: 220px;
+  padding: 10px;
+  background: rgba(0, 20, 10, 0.5); /* 盤面の雰囲気に合わせた暗緑色 */
+  border-top: 1px solid rgba(0, 255, 204, 0.2);
+  border-bottom: 1px solid rgba(0, 255, 204, 0.2);
+}
+#diff-label {
+  font-size: 1.4rem;
+  font-weight: bold;
+  letter-spacing: 3px;
+  color: #00ffcc; /* EASYのデフォルトカラー */
+  text-shadow: 0 0 10px rgba(0, 255, 204, 0.5);
+}
+#diff-desc {
+  font-size: 0.75rem;
+  color: #aabbcc;
+  margin-top: 4px;
+}
+
+/* STARTボタン：太く、大きく、力強く */
+.start-btn {
+  font-size: 1.5rem !important;    /* 一回り大きく（標準の約1.5倍） */
+  font-weight: 900 !important;     /* 最も太いウェイトに設定 */
+  padding: 12px 40px !important;   /* ボタンの幅も広げてどっしりと */
+  letter-spacing: 4px;             /* 文字の間隔を広げて高級感を出す */
+  color: #ffffff;
+  background: linear-gradient(180deg, #222, #000); /* 質感のある黒グラデーション */
+  border: 2px solid #00ffcc;       /* 龍のイメージカラーで縁取り */
+  border-radius: 4px;              /* 少し角を丸める（Steam風） */
+  cursor: pointer;
+  text-shadow: 0 0 10px rgba(0, 255, 204, 0.6); /* 文字をほんのり発光させる */
+  transition: all 0.2s ease;
+  margin-top: 20px;
+}
+
+.start-btn:hover {
+  background: #00ffcc;             /* ホバーで色が反転 */
+  color: #000;
+  box-shadow: 0 0 25px rgba(0, 255, 204, 0.5); /* 強い光を放つ */
+  transform: scale(1.05);          /* わずかに前へ飛び出す */
+}
+
+.start-btn:active {
+  transform: scale(0.95);          /* クリックした時の「押し込み感」 */
+}
+
+/* FDEロゴ */
+#fdeLogo {
+  display: block;
+  margin: 20px auto 0 auto; /* 上だけ少し余白 */
+  max-width: 180px;         /* 大きすぎ防止 */
+  height: auto;
+  opacity: 0.9;             /* 少しだけ馴染ませる */
+}
+/* ルール説明 */
+.modal-description p {
+  line-height: 1.2;  /* デフォルトより詰める */
+  margin-top: 0;     /* 上マージンを削除 */
+  margin-bottom: 4px; /* 下マージンは少し残す */
+}
+
+/* =================================
+   startModal 自動縮小（高さ対応）
+   スクロールバーなし・内部崩れなし
+   ================================= */
+
+/* 基準：高さ900px以下で少し縮小 */
+@media (max-height: 900px) {
+  #startModal .modal-box {
+    transform: scale(0.92);
+    transform-origin: center;
+  }
+}
+
+/* 高さ800px以下 */
+@media (max-height: 800px) {
+  #startModal .modal-box {
+    transform: scale(0.85);
+  }
+}
+
+/* 高さ720px以下 */
+@media (max-height: 720px) {
+  #startModal .modal-box {
+    transform: scale(0.78);
+  }
+}
+
+/* 高さ650px以下（安全下限） */
+@media (max-height: 650px) {
+  #startModal .modal-box {
+    transform: scale(0.72);
+  }
+}
+</style>
+</head>
+<body>
+<!-- ===============================
+     ゲーム中の戻るボタン（初期モーダル時は非表示）
+     =============================== -->
+<img src="btn_return.png"
+     alt="戻る"
+     class="return-btn"
+     id="returnBtn"
+     style="display: none;"
+     onclick="onReturnButtonClick()">
+<!-- ===============================
+     ゲームタイトル表示
+     =============================== -->
+<h1 class="logo-title">
+  <img src="logo.png" alt="黒白龍棋 Loong Reversi" class="logo-img">
+</h1>
+<!-- ===============================
+     上部UI（スコア・ターン・操作）
+     =============================== -->
+<div id="ui-container">
+  <!-- スコア・ターン・フェーズを横一列で表示 -->
+  <div class="info-row">
+    <!-- 黒と白の現在スコア -->
+    <div class="score-box">
+      <!-- ベースの文字色が白いため、●○の色はわざと逆に書いている -->
+      黒○ <span id="score-black">2</span> - 白● <span id="score-white">2</span>
+      <!--
+        span要素は JavaScript から数値を書き換えるために使う
+        （初期値は 黒が2(個) - 白が2(個)）
+      -->
+    </div>
+    <!-- 現在の手番表示 -->
+    <div class="turn-box" id="turn-text">
+      黒○Black's turn
+      <!--
+        ここも JavaScript で
+        「黒の番」「白の番」を切り替える
+      -->
+    </div>
+
+    <!-- 煙霧メッセージ（高さ固定・1行） -->
+    <div id="fogMessage" class="fog-message"></div>
+
+    <!-- フェーズ表示（PHASE 1 / PHASE 2） -->
+    <div id="phase-label">
+      PHASE 1
+      <!--
+        フェーズ2に入ると、
+        表示内容と色が JavaScript で変更される
+      -->
+    </div>
+  </div>
+</div>
+
+<!-- ===============================
+     ゲーム内部用UI（非表示含む）
+     =============================== -->
+
+<!-- フェーズ表示用（現在は未使用・非表示） -->
+<div id="phase" style="display:none"></div>
+
+<!-- パス理由表示用（例：置けるマスがない） -->
+<div id="passReason"></div>
+
+<!-- ===============================
+     ゲーム盤面（Canvas）
+     =============================== -->
+<canvas id="board"></canvas>
+<!--
+  実際の盤面描画はすべて JavaScript + Canvas で行う
+-->
+
+<!-- 勝敗結果表示 -->
+<p id="result"></p>
+
+<!-- ===============================
+     パス演出（画面中央に PASS と表示）
+     =============================== -->
+<div id="passOverlay">
+  PASS
+  <!--
+    JavaScript で show クラスが付くと表示される
+  -->
+</div>
+
+<!-- ===============================
+     勝敗演出（画面中央にと表示）
+     =============================== -->
+<div id="resultOverlay"></div>
+
+<!-- ===============================
+     ゲーム開始モーダル（最初に表示）
+     =============================== -->
+<div id="startModal">
+  <div class="modal-box">
+    <h2 class="logo-title modal-logo">
+      <img src="logo.png" alt="黒白龍棋 Loong Reversi" class="logo-img">
+    </h2>
+    <!-- ルール説明 -->
+    <div class="modal-description">
+      <p>Board expands at <b>50 stones</b>! Outer cells = <b>2pts</b>.</p>
+      <p>石<b>50個</b>後擴展棋盤！外圍格子 = <b>2分</b></p>
+      <p><b>石50個</b>で盤面が拡張！拡張後の外周は<b>2ポイント</b>。</p>
+    </div>
+
+    <!-- 難易度セレクター -->
+    <div class="difficulty-section">
+      <div class="selector-label">MODE SELECT/模式選擇/モード選択</div>
+      
+      <div class="horizontal-selector">
+        <img src="btn_left.png" class="nav-btn" onclick="changeDifficulty(-1)" alt="PREV">
+        
+        <div class="difficulty-card">
+          <div id="diff-label">EASY：初級</div>
+        </div>
+    
+        <img src="btn_right.png" class="nav-btn" onclick="changeDifficulty(1)" alt="NEXT">
+      </div>
+
+      <input type="hidden" id="cpuLevelModal" value="easy">
+    </div>
+
+    <div class="difficulty-section">
+      <div class="selector-label">SPECIAL RULE/附加規則/追加ルール</div>
+
+      <div class="horizontal-selector">
+        <img src="btn_left.png" class="nav-btn btn-small" onclick="toggleFogMode(this)" alt="PREV">
+
+        <div class="difficulty-card">
+          <div id="fog-label">Smoke Battlefield／OFF</div>
+          <!--<div id="fog-desc">視界良好な通常の対局</div>-->
+        </div>
+
+        <img src="btn_right.png" class="nav-btn btn-small" onclick="toggleFogMode(this)" alt="NEXT">
+      </div>
+
+        <span class="special-label">＜煙霧之戦場 Smoke Battlefield＞</span><br>
+        <small>争いの煙が視界を遮断：石30,70個→1Turn視界制限<br>
+        Smoke blocks visibility for 1 turn with 30 or 70 stones<br></small>
+
+
+      <input type="hidden" id="hiddenModeTick" value="off">
+    </div>
+
+    <button class="start-btn" onclick="startFromModal()">ＳＴＡＲＴ　開始</button>
+
+    <button onclick="showStoryModal()" class="btn-story">ＳＴＯＲＹ　故事・物語</button>
+    <img src="fde.png" id="fdeLogo">
+
+    <!--<h3 class="copyright">©2026 Factory Digital Entertainment</h3>-->
+  </div>
+</div>
+
+<!-- ===============================
+     STORY物語表示
+     =============================== -->
+<div id="storyModal" class="modal" style="display: none;">
+  <div class="modal-content story-content">
+    <h2 class="logo-title modal-logo">
+      <img src="logo.png" alt="黒白龍棋 Loong Reversi" class="logo-img">
+    </h2>
+    <h2 style="text-align: center;">ＳＴＯＲＹ／故事／物語</h2>
+    <div id="storyText"></div>
+
+    <!-- STORY物語表示の右上の戻るボタン -->
+    <img src="btn_return.png" 
+     alt="戻る" 
+     class="return-btn" 
+     id="storyReturnBtn" 
+     style="position:absolute; top:10px; right:10px; cursor:pointer;" 
+     onclick="onStoryReturnClick()">
+     
+    <!-- 下の閉じるボタン -->
+    <button onclick="closeStoryModal()">CLOSE</button>
+  </div>
+</div>
+
+<!-- ===============================
+     BGM（背景音楽）
+     =============================== -->
+<!--
+  タイトル画面（初期モーダル）用BGM
+  ・loop 属性があるので、再生すると自動で繰り返される
+  ・JavaScript から play() / pause() を制御する
+-->
+<audio id="bgmTitle" src="bgm_title.mp3" loop></audio>
+<!--
+  物語モーダル用BGM
+  ・loop 属性があるので、再生すると自動で繰り返される
+  ・JavaScript から play() / pause() を制御する
+-->
+<audio id="bgmStory" src="bgm_story.mp3" loop></audio>
+<!--
+  フェーズ1用BGM
+  ・loop 属性があるので、再生すると自動で繰り返される
+  ・JavaScript から play() / pause() を制御する
+-->
+<audio id="bgm1" src="bgm1.mp3" loop></audio>
+
+<!--
+  フェーズ2用BGM
+  ・盤面拡張（龍覚醒）後に切り替わる
+  ・bgm1 と同時には再生されない
+-->
+<audio id="bgm2" src="bgm2.mp3" loop></audio>
+
+<!-- ===============================
+     効果音（SE）
+     =============================== -->
+
+<!--
+  通常の石を置いたときの効果音
+  ・loop は付けない（1回だけ鳴らす）
+  ・石を置くたびに currentTime を 0 に戻して再生
+-->
+<audio id="stoneSoundNormal" src="stone.mp3"></audio>
+
+<!--
+  龍マス（外周）に石を置いたときの効果音
+  ・フェーズ2専用
+  ・「特別な石」という印象を音で強調する
+-->
+<audio id="stoneSoundLoong" src="stone_loong.mp3"></audio>
+
+<script>
+const bgmFog = new Audio("bgm_fog.mp3");
+bgmFog.loop = true;
+
+// ===============================
+// ページ読み込み時の初期リセット
+// ===============================
+
+// body に phase2 クラスが付いていたら外す
+// （リロード時にフェーズ2の背景が残らないようにする保険）
+document.body.classList.remove("phase2");
+
+// フェーズ別・基準マスサイズ
+const BASE_CELL_PHASE1 = 62; // ← 少しコンパクト
+const BASE_CELL_PHASE2 = 70; // ← 拡張後は迫力重視
+
+// ===============================
+// Canvas（盤面描画）関連
+// ===============================
+
+// HTML の <canvas id="board"> を取得
+const canvas=document.getElementById("board");
+// 2D描画用のコンテキスト(制御情報)を取得
+// これを通して円や線を描く
+const ctx=canvas.getContext("2d");
+
+// ===============================
+// UI要素（HTML）を取得
+// ===============================
+
+// フェーズ表示用（現在はほぼ未使用）
+const phaseLabel=document.getElementById("phase");
+
+// 情報表示用（※今は使っていないが拡張余地あり）
+const info=document.getElementById("info");
+// 勝敗結果表示用
+const result=document.getElementById("result");
+// 「PASS」を画面中央に表示するオーバーレイ
+const passOverlay=document.getElementById("passOverlay");
+// パス理由を表示するテキスト
+const passReason=document.getElementById("passReason");
+
+// ===============================
+// BGM・効果音
+// ===============================
+
+// タイトル（初期モーダル）用BGM
+const bgmTitle = document.getElementById("bgmTitle");
+// フェーズ1用BGM
+const bgm1=document.getElementById("bgm1");
+// フェーズ2用BGM
+const bgm2=document.getElementById("bgm2");
+// BGMのON / OFF状態
+let bgmOn=true;
+// 通常の石を置いたときの効果音
+const stoneSoundNormal = document.getElementById("stoneSoundNormal");
+// 龍マス（外周）用の効果音
+const stoneSoundLoong = document.getElementById("stoneSoundLoong");
+// 戻るボタン用の効果音
+const seBack = new Audio("btn_back.mp3");
+seBack.volume = 0.6;
+
+// 戻るボタン用の効果音処理
+function playBackSE(){
+  return new Promise((resolve) => {
+    seBack.currentTime = 0;
+    seBack.play();
+
+    // 0.3秒（300ms）待機して resolve
+    setTimeout(() => {
+      resolve();
+    }, 300);
+  });
+}
+// ===============================
+// 物語データ（グローバル変数として定義）
+// ===============================
+const GAME_STORY_DATA = `
+
+This is a story about those who have fought wars repeatedly in a small world,
+这是一个关于一群在狭小世界里持续战斗的人们的故事，
+這是一個關於一群在狹小世界中持續戰鬥的人們的故事，
+これは、狭い世界で争い続けた者たちが、
+
+but are put to the test by the world itself.
+但他们却要经受世界的考验。
+但他們卻要經受世界的考驗。
+世界そのものに試される物語である。
+
+
+A small, square piece of land floating in the darkness.
+一块漂浮在黑暗中的方形小岛。
+一塊漂浮在黑暗中的方形小島。
+闇に浮かぶ、狭い正方形の大地。
+
+There, for hundreds of years, the warriors of black and white have been fighting over a limited territory.
+数百年来，黑白两股势力为了争夺这片有限的领土而战。
+數百年來，黑白兩股勢力為了爭奪這片有限的領土而戰。
+そこでは、黒と白の勢力が、数百年にわたり、限られた領地をめぐり、争いを繰り返していた。
+
+Neither side is good or evil.
+双方都无所谓善恶。
+雙方都無所謂善惡。
+どちらが正義でも、悪でもない。
+
+Each side has its own sense of justice, which means that each side sees the other as evil.
+双方都有各自的正义观，这意味着从某种角度来看，双方都是邪恶的。
+雙方都有各自的正義觀，這意味著從某個角度來看，雙方都是邪惡的。
+どちらも己の正義を持ち、すなわち、どちらも一方から見れば、悪でもある。
+
+
+The narrowness of their land and the ongoing war had narrowed their view.
+他们狭小的领地和持续不断的冲突，使他们的视野变得狭隘。
+他們狹小的領地和持續的衝突，使他們的視野變得狹隘。
+狭い大地と、続く争いは、彼らの視野をも狭くしていた。
+
+They failed to see that beyond their narrow land lies a world, yet unseen.
+他们没有意识到，在这片狭小领地之外，隐藏着一个未知的世界。
+他們沒有意識到，在這片狹小領地之外，隱藏著一個未知的世界。
+彼らは気づいていない。狭い大地の外側には、まだ見ぬ世界が広がっていることを。
+
+And that just outside of that world, Loongs (Dragons) sleep, silently watching over the people.
+而就在那个世界之外，巨龙沉睡着，默默地守护着他们。
+而就在那個世界之外，巨龍沉睡著，默默地守護著他們。
+そして、その世界のすぐ外では、龍(Loong)たちが眠り、静かに見守っているということを。
+
+
+When the war between black and white reached its limit,
+当黑白之间的冲突达到顶峰时，
+當黑白之間的衝突達到頂峰時，
+黒と白との争いがいよいよ限界に近づいた時。
+
+the Loongs finally awoke, and with their roar,
+巨龙终于苏醒，伴随着它们的咆哮，
+巨龍終於甦醒，伴隨著它們的咆哮，
+龍たちはついに目覚め、その咆哮によって、
+
+the edge of the world began to widen, making a noise.
+世界的边缘开始扩张，发出震耳欲聋的声响。
+世界的邊緣開始擴張，發出震耳欲聾的聲響。
+世界の淵が、音を立てて広がり始めた。
+
+
+The people learn that this land is not in darkness, but floating in the endless sky.
+人们得知，这片土地并非身处黑暗，而是漂浮在无垠的苍穹之上。
+人們得知，這片土地並非身處黑暗，而是漂浮在無垠的蒼穹之上。
+この大地は闇の中ではなく、果てしない空に浮かんでいたということを、人々は知らされる。
+
+And then, armies of black and white Loongs join the war with great power.
+随后，黑白巨龙大军以压倒性的力量加入战局。
+隨後，黑白巨龍大軍以壓倒性的力量加入戰局。
+そして、黒と白の龍の軍勢が、圧倒的な力を持って、争いに加わる。
+
+Are the Loongs friend or enemy? Or will they become the judges of this war?
+巨龙究竟是敌是友？还是会成为这场冲突的仲裁者？
+巨龍究竟是敵是友？還是會成為這場衝突的仲裁者？
+龍たちは、はたして敵か味方か。それとも、この争いの裁定者となるのか。
+
+The final battle, with the fate of the world at stake, begins now.
+决定世界命运的最终决战，此刻拉开帷幕。
+決定世界命運的最終決戰，此刻拉開序幕。
+世界の運命をかけた、最後の戦いが、今、始まるー。
+
+`;
+
+// ===============================
+// ゲーム基本定数
+// ===============================
+
+// マスの状態を数値で管理する
+// EMPTY : 空マス
+// BLACK : 黒石
+// WHITE : 白石
+const EMPTY=0,BLACK=1,WHITE=-1;
+
+// ===============================
+// 評価マップ（重み付け）
+// ===============================
+// 8x8専用：リバーシの伝統的な黄金比
+const WEIGHT_MAP_8 = [
+  [ 100, -40,  20,   5,   5,  20, -40, 100],
+  [ -40, -80,  -1,  -1,  -1,  -1, -80, -40],
+  [  20,  -1,   5,   1,   1,   5,  -1,  20],
+  [   5,  -1,   1,   0,   0,   1,  -1,   5],
+  [   5,  -1,   1,   0,   0,   1,  -1,   5],
+  [  20,  -1,   5,   1,   1,   5,  -1,  20],
+  [ -40, -80,  -1,  -1,  -1,  -1, -80, -40],
+  [ 100, -40,  20,   5,   5,  20, -40, 100]
+];
+
+// 10x10専用：拡張後の「広さ」と「外周の連結」を重視した新戦略
+const WEIGHT_MAP_10 = [
+  [ 120, -50,  30,  10,  10,  10,  10,  30, -50, 120],
+  [ -50, -90,  -5,  -5,  -5,  -5,  -5,  -5, -90, -50],
+  [  30,  -5,  15,   3,   3,   3,   3,  15,  -5,  30],
+  [  10,  -5,   3,   1,   1,   1,   1,   3,  -5,  10],
+  [  10,  -5,   3,   1,   2,   2,   1,   3,  -5,  10],
+  [  10,  -5,   3,   1,   2,   2,   1,   3,  -5,  10],
+  [  10,  -5,   3,   1,   1,   1,   1,   3,  -5,  10],
+  [  30,  -5,  15,   3,   3,   3,   3,  15,  -5,  30],
+  [ -50, -90,  -5,  -5,  -5,  -5, -5,  -5, -90, -50],
+  [ 120, -50,  30,  10,  10,  10,  10,  30, -50, 120]
+];
+
+// ===============================
+// パーティクル（細かい粒子を使った演出用）
+// ===============================
+
+// 石を置いたときのエフェクト粒子を格納する配列
+let particles = [];
+
+// ===============================
+// ゲーム状態を管理する変数群
+// ===============================
+
+// SIZE        : 盤面のサイズ（8 → フェーズ2で 10）
+// CELL        : 1マスのピクセルサイズ
+// board       : 盤面の2次元配列
+// turn        : 現在の手番（BLACK / WHITE）
+// expanded    : フェーズ2かどうか
+// gameOver    : ゲーム終了フラグ
+// mode        : "pvp" or "cpu"
+// difficulty  : CPU難易度
+// prevPass    : 直前のターンでパスがあったか
+// ゲームの状態をまとめたオブジェクト
+let gameState = {
+  SIZE: 8,               // 盤面のサイズ
+  CELL: 0,               // セルの初期状態（例：空白）
+  board: [],             // 盤面の状態
+  turn: BLACK,           // 現在のターン（黒から始める）
+  expanded: false,       // 拡張された状態（特定の機能に関連しているかも）
+  gameOver: false,       // ゲーム終了フラグ
+  mode: "pvp",           // ゲームモード（対戦）
+  difficulty: "easy",    // 難易度（例：easy）
+  prevPass: false        // 直前にパスしたかどうか
+};
+
+// ゲーム状態リセット用の関数
+function resetGameState() {
+  gameState.SIZE = 8; // フェーズ2で盤面拡張していた場合にしっかり8x8にリセット
+  gameState.gameOver = false;
+  gameState.prevPass = false;
+  gameState.turn = BLACK;  // ターンは黒から始める
+  gameState.mode = "pvp";  // デフォルトは対人戦
+  gameState.difficulty = "easy";  // 難易度はeasy
+  gameState.expanded = false;    // 拡張された状態をリセット
+  gameState.board = initializeBoard(); // 盤面を初期化
+}
+
+// 連続打ち防止
+let isAnimating = false;
+
+// ===============================
+// 煙霧モード制御
+// ===============================
+let isHiddenMode = false; // 煙霧モードのON/OFF
+let fogOpacity = 0; // 煙霧の現在の濃さ (0.0～1.0)
+
+let fogCount = 0;        // 煙霧の発生回数（最大2）
+let fogActive = false;  // 現在煙霧が出ているか
+
+// ===============================
+// フェーズ2演出（龍覚醒）用
+// ===============================
+
+// 覚醒演出中かどうか
+// true の間は入力やCPUを止める
+let awakening = false;
+
+// 覚醒演出のフレーム数カウンタ
+let awakeningFrame = 0;
+
+// ===============================
+// BGM 関連処理
+// ===============================
+
+let titleBgmClickHandler = null;
+
+// BGMの ON / OFF を切り替える関数
+function toggleBGM(){
+  // bgmOn を true ↔ false に反転させる
+  bgmOn=!bgmOn;
+
+  // ボタンの文字を現在の状態に合わせて変更
+  // 三項演算子（条件 ? 真 : 偽）
+  document.getElementById("bgmBtn").textContent=bgmOn?"BGM ON":"BGM OFF";
+
+  // BGMがOFFになった場合
+  if(!bgmOn){
+    // 両方のBGMを停止する
+    bgm1.pause();
+    bgm2.pause();
+  }else{
+    // BGMがONになった場合は
+    // 現在のフェーズに合ったBGMを再生
+    playBGM();
+  }
+}
+// 現在のフェーズに応じてBGMを再生する関数
+function playBGM(){
+  // BGMがOFFなら何もしない
+  if(!bgmOn)return;
+  // フェーズ1（通常盤面）の場合
+  if(!expanded){
+    // フェーズ2用BGMは止める
+    bgm2.pause();
+    // 再生位置を最初に戻す
+    bgm1.currentTime = 0;
+    // フェーズ1用BGMを再生
+    bgm1.play();
+  }else{
+    // フェーズ1用BGMは止める
+    bgm1.pause();
+    // 再生位置を最初に戻す
+    bgm2.currentTime = 0;
+    // フェーズ2用BGMを再生
+    bgm2.play();
+  }
+}
+
+// ===============================
+// ゲーム全体の初期化処理
+// ===============================
+// ・ゲーム開始時
+// ・リセットボタン押下時
+// に必ず呼ばれる「初期化の本体」
+// この関数を読むと、ゲームがどう始まるかが分かる
+function startGameCore(){
+  // ===============================
+  // 背景の初期化
+  // ===============================
+
+  // フェーズ2用の背景クラスを外す
+  //（前回の対局の状態が残らないようにする）
+  document.body.classList.remove("phase2");
+
+  // ===============================
+  // フェーズ・ゲーム状態のリセット
+  // ===============================
+
+  // フェーズ1からスタート
+  expanded = false;
+  // ゲーム終了フラグを下ろす
+  gameOver = false;
+  // パスが連続したかどうかの記録をリセット
+  prevPass = false;
+  // 黒番から開始
+  turn = BLACK;
+  // 盤面サイズを 8×8 に戻す
+  SIZE = 8;
+
+  // ===============================
+  // フェーズ2演出のリセット
+  // ===============================
+
+  // 覚醒演出中フラグを解除
+  awakening = false;
+  // 覚醒演出のフレームカウントをリセット
+  awakeningFrame = 0;
+
+  // ===============================
+  // 煙霧モード内部状態の完全リセット
+  // ===============================
+
+  fogOpacity = 0;   // 視覚的な煙霧を完全クリア
+  fogCount   = 0;   // 発生回数をリセット（30 / 70 判定）
+  fogActive  = false; // 現在煙霧なし
+
+  // ===============================
+  // UI表示のリセット
+  // ===============================
+
+  // PASS 表示を消す
+  passOverlay.classList.remove("show");
+
+  // 煙霧メッセージ初期化
+  fogMessage.className = "fog-message";
+  fogMessage.textContent = "";
+
+  // パス理由を空にする
+  passReason.textContent = "";
+  // 勝敗結果を消す
+  result.textContent = "";
+  // 勝利時の光る演出をリセット
+  result.style.textShadow = "";
+
+  // ===============================
+  // 盤面の初期化
+  // ===============================
+
+  // 盤面配列を作り直し、初期配置を行う
+  initBoard();
+
+  // ===============================
+  // 初期描画・情報更新
+  // ===============================
+
+  // 盤面を描画
+  draw();
+  // スコア・手番・フェーズ表示を更新
+  updateInfo();
+
+  // ===============================
+  // BGMの再生
+  // ===============================
+
+  // フェーズ1用BGMを再生
+  playBGM();
+
+  // 連続打ち防止
+  isAnimating = false;
+
+  // ===============================
+  // CPUの初手処理（白番スタートの場合）
+  // ===============================
+
+  // CPU対戦 かつ 白番開始 の場合のみ実行
+  if(mode === "cpu" && turn === WHITE){
+    // 少し間を空けてからCPUに考えさせる
+    setTimeout(()=>{
+      // ゲームが終わっておらず、
+      // 覚醒演出中でもない場合のみ実行
+      if(!gameOver && !awakening){
+        cpuTurn();
+      }
+    }, 400);
+  }
+
+  // 煙霧やアニメーションを常に更新するためのメインループ
+  function gameLoop() {
+    if (!gameOver && !awakening) {
+      draw();
+    }
+    requestAnimationFrame(gameLoop);
+  }
+
+}
+
+// ===============================
+// Canvasサイズ調整
+// ===============================
+// 画面サイズに合わせて、盤面が
+// ・スマホでもはみ出さない
+// ・PCでも大きくなりすぎない
+// ように自動調整する関数
+function resizeCanvas(){
+
+  // === フェーズに応じて基準CELLを切り替え ===
+  CELL = expanded ? BASE_CELL_PHASE2 : BASE_CELL_PHASE1;
+
+  // === 盤面の実サイズを計算 ===
+  let boardPixelSize = CELL * SIZE;
+
+  // === 画面からはみ出る場合は全体スケール ===
+  const maxAllowedSize = Math.min(
+    window.innerWidth * 0.95,
+    window.innerHeight * 0.65
+  );
+
+  let scale = 1;
+  if(boardPixelSize > maxAllowedSize){
+    scale = maxAllowedSize / boardPixelSize;
+  }
+
+  // === Canvasサイズを決定 ===
+  canvas.width  = boardPixelSize * scale;
+  canvas.height = boardPixelSize * scale;
+
+  // === 実描画用CELLをスケーリング ===
+  CELL = CELL * scale;
+}
+
+
+// ===============================
+// 盤面の初期化
+// ===============================
+// ゲーム開始時・リセット時に呼ばれる
+function initBoard(){
+  // SIZE × SIZE の2次元配列を作る
+  // すべて EMPTY（空マス）で初期化
+  board = Array.from(
+    { length: SIZE },
+    () => Array(SIZE).fill(EMPTY)
+  );
+
+  // リバーシの初期配置
+  // 中央4マスに黒・白を置く
+  board[3][3]=WHITE; board[3][4]=BLACK;
+  board[4][3]=BLACK; board[4][4]=WHITE;
+
+  // 画面サイズ調整 → 描画 → 情報更新
+  resizeCanvas();
+  draw();
+  updateInfo();
+}
+// ===============================
+// ウィンドウサイズ変更対応
+// ===============================
+
+// ブラウザのサイズが変わったときに呼ばれる
+window.addEventListener("resize",()=>{
+  // Canvasサイズを再計算
+  resizeCanvas();
+  // 盤面を描き直す
+  draw();
+});
+
+// ===============================
+// 盤面描画メイン関数
+// ===============================
+// highlight : 強調表示したいマスの配列
+// 例）勝利時の石、反転アニメ中の石など
+function draw(highlight=[]){
+
+  // ===============================
+  // 画面を一旦まっさらにする
+  // ===============================
+
+  // 前フレームの描画をすべて消す。Canvasは「全部描き直す」が基本。DOMみたいに「変更したとこだけ更新」はしない。
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  // ===============================
+  // 盤面のマスを1つずつ描画
+  // ===============================
+
+  // y：行（縦）
+  for(let y=0;y<SIZE;y++){
+    // x：列（横）
+    for(let x=0;x<SIZE;x++){
+      // ===============================
+      // マスの背景色
+      // ===============================
+
+      // フェーズ2かつ外周マスなら特別な色
+      if(expanded && (x===0||y===0||x===SIZE-1||y===SIZE-1)){
+        ctx.fillStyle = "rgba(0,180,120,0.8)";
+      }else{
+        // 通常マスの色
+        ctx.fillStyle = "rgba(10,80,50,0.9)";
+      }
+      // マス背景を描画
+      ctx.fillRect(
+        x * CELL,
+        y * CELL,
+        CELL,
+        CELL
+      );
+
+      // ===============================
+      // マスの枠線
+      // ===============================
+      ctx.strokeStyle="#000";
+      ctx.strokeRect(x*CELL,y*CELL,CELL,CELL);
+
+      // ===============================
+      // ハイライト表示（勝利・反転など）
+      // ===============================
+
+      // highlight配列の中に
+      // このマス(x,y)が含まれているか？
+      if(highlight.some(p=>p.x===x && p.y===y)){
+        // 金色の太枠で強調
+        ctx.strokeStyle="gold";
+        ctx.lineWidth=3;
+        ctx.strokeRect(x*CELL+2,y*CELL+2,CELL-4,CELL-4);
+        // 線の太さを元に戻す（重要）
+        ctx.lineWidth=1;
+      }
+
+      // ===============================
+      // 置けるマスのガイド表示
+      // ===============================
+
+      // 空マス かつ そこに石を置ける場合
+      if(board[y][x]===EMPTY && canPut(x,y)){
+        // 半透明の小さな丸を描く
+        ctx.beginPath();
+        ctx.arc(
+          x * CELL + CELL / 2,
+          y * CELL + CELL / 2,
+          CELL / 6,
+          0,
+          Math.PI * 2
+        );
+        ctx.fillStyle="rgba(255,255,255,0.5)";
+        ctx.fill();
+      }
+
+      // ===============================
+      // 石の描画
+      // ===============================
+
+      // board[y][x] が 0 以外なら石がある
+      if(board[y][x]){
+        // 煙霧フェーズ（isFoggy）が true の時は、描画処理そのものをスキップする
+        if (isFoggy()) {
+          // 何もせずスルーすることで「石が消える」
+        } else {
+          const flip = highlight.find(p => p.x === x && p.y === y) || null;
+          if(isLoongCell(x,y)){
+            drawLoongStone(x,y,board[y][x], flip);
+          }else{
+            drawNormalStone(x,y,board[y][x], flip);
+          }
+        }
+      }
+
+    }
+  }
+  // ===============================
+  // パーティクル（エフェクト）更新
+  // ===============================
+  updateParticles();
+
+  // ===============================
+  // 煙霧のエフェクト（煙霧モード用）
+  // ===============================
+  if (isHiddenMode) {
+    // 煙霧フェーズなら濃く、そうでなければ消していく（フェード処理）
+    const targetOpacity = isFoggy() ? 0.6 : 0;
+    // 0.05ずつ変化させることで、パッと消えるのではなく「じわっ」と煙霧が出る
+    if (fogOpacity < targetOpacity) fogOpacity += 0.02;
+    if (fogOpacity > targetOpacity) fogOpacity -= 0.02;
+
+    if (fogOpacity > 0) {
+      ctx.save();
+      // 煙霧の色（白に近いグレー）
+      ctx.fillStyle = `rgba(200, 210, 220, ${fogOpacity})`;
+      
+      // 単に塗りつぶすのではなく、ムラを作る（グラデーション）
+      const grad = ctx.createRadialGradient(
+        canvas.width / 2, canvas.height / 2, 0,
+        canvas.width / 2, canvas.height / 2, canvas.width
+      );
+      grad.addColorStop(0, `rgba(255, 255, 255, ${fogOpacity * 0.5})`);
+      grad.addColorStop(1, `rgba(150, 160, 180, ${fogOpacity})`);
+      
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      
+      // さらに「モヤモヤ」した質感を出すために、大きな円をいくつか描く
+      ctx.globalCompositeOperation = "screen"; // 重なった部分を明るくする
+      for(let i=0; i<5; i++) {
+        const time = Date.now() * 0.001;
+        const fx = (Math.sin(time + i) * 0.5 + 0.5) * canvas.width;
+        const fy = (Math.cos(time * 0.8 + i) * 0.5 + 0.5) * canvas.height;
+        ctx.beginPath();
+        ctx.arc(fx, fy, canvas.width / 2, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255, 255, 255, ${fogOpacity * 0.2})`;
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+
+}
+
+// ===========================================
+// 通常の石を描く関数（重量感・立体感 改訂版）
+// x, y : マス座標
+// color : BLACK / WHITE
+// flip  : 反転アニメ情報（省略可能）
+// ===========================================
+function drawNormalStone(x, y, color, flip = null) {
+  // マス中心座標
+  const cx = x * CELL + CELL / 2;
+  const cy = y * CELL + CELL / 2;
+  // 石の半径
+  const r = CELL / 2 - 4;
+  // 描画状態を保存（transformの影響を局所化）
+  ctx.save();
+
+  let scaleX = 1;
+  let isFireMoment = false;
+
+  // ===============================
+  // 反転アニメの処理
+  // ===============================
+  if (flip) {
+    // cos(進行度)で横方向だけスケール
+    scaleX = Math.abs(Math.cos(Math.PI * flip.progress));
+    isFireMoment =
+      flip.loongFire &&      // 龍石由来
+      expanded &&            // フェーズ2
+      scaleX < 0.45;          // 面積が潰れる瞬間
+
+    // 原点を中心に移動 → スケール → 元に戻す
+    ctx.translate(cx, cy);
+    ctx.scale(scaleX, 1);
+    ctx.translate(-cx, -cy);
+  }
+
+  // ===============================
+  // 石本体の描画
+  // ===============================
+  if (isFireMoment) {
+    // 龍の炎を表現（演出時は平面的な発光を優先）
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = "rgb(255,80,50)";
+    ctx.shadowColor = "rgba(255,120,0,1)";
+    ctx.shadowBlur = 30;
+    ctx.fill();
+  } else {
+    // --- 1. 石の「側面（厚み）」を描画 ---
+    // わずかに（2.5px）下にずらした位置に暗い色を引くことで、
+    // 石が盤面から浮き上がっている「厚み」を表現
+    ctx.beginPath();
+    ctx.arc(cx, cy + 2.5, r, 0, Math.PI * 2);
+    ctx.fillStyle = color === BLACK ? "rgba(0,0,0,0.8)" : "rgba(100,100,100,0.4)";
+    ctx.fill();
+
+    // --- 2. 石の「上面（丸み）」をグラデーションで描画 ---
+    // 左上に光源を設定し、放射状グラデーションで「球体の光沢」を作る
+    const grad = ctx.createRadialGradient(cx - r/3, cy - r/3, r/10, cx, cy, r);
+    
+    if (color === BLACK) {
+      // 黒石：磨き上げられた黒曜石のような深い質感
+      grad.addColorStop(0, "#444");   // 左上の鈍いハイライト
+      grad.addColorStop(1, "#000");   // ベースの漆黒
+    } else {
+      // 白石：大理石のような滑らかな光沢
+      grad.addColorStop(0, "#fff");   // 鋭いハイライト
+      grad.addColorStop(0.2, "#eee"); // 表面の白
+      grad.addColorStop(1, "#bbb");   // 右下の影
+    }
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    // --- 3. 仕上げ：外枠（エッジ）の描画 ---
+    // 石の硬度を出すため、非常に細い線で境界をハッキリさせる
+    // 黒石には微かな反射(白)を、白石には締めるための黒を薄く入れる
+    ctx.strokeStyle = color === BLACK ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.1)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  // 描画状態を復元
+  ctx.restore();
+}
+
+// ===========================================
+// 龍石を描く関数
+// x, y : マス座標
+// color : BLACK / WHITE
+// ===========================================
+function drawLoongStone(x,y,color){
+  const cx = x*CELL + CELL/2;
+  const cy = y*CELL + CELL/2;
+  const r  = CELL/2 - 4;
+
+  ctx.save(); // 石全体の描画状態を保存
+
+  // ===============================
+  // 1. 石本体の「側面（厚み）」を描画
+  // 龍石としての存在感を出すため、通常より少し暗い接地影を入れる
+  // ===============================
+  ctx.beginPath();
+  ctx.arc(cx, cy + 3, r, 0, Math.PI * 2);
+  ctx.fillStyle = color === BLACK ? "rgba(0,0,0,0.9)" : "rgba(80,80,80,0.5)";
+  ctx.fill();
+
+  // ===============================
+  // 2. 石本体（グラデーションと発光）
+  // ===============================
+  // 石の表面に立体感を出すグラデーション
+  const grad = ctx.createRadialGradient(cx - r/3, cy - r/3, r/10, cx, cy, r);
+  if (color === BLACK) {
+    grad.addColorStop(0, "#333"); // 黒石：鈍い光
+    grad.addColorStop(1, "#000"); 
+  } else {
+    grad.addColorStop(0, "#fff"); // 白石：強い光
+    grad.addColorStop(1, "#ddd"); 
+  }
+
+  // 石の外側に漏れる「オーラ」のような発光設定
+  ctx.shadowColor = color===BLACK
+    ? "rgba(0,255,180,0.9)"    // 黒石：神秘的な緑
+    : "rgba(255,140,0,0.9)";   // 白石：力強いオレンジに変更（青より視認性が高い）
+  ctx.shadowBlur = 18;         // ぼかしを少し強化
+  
+  ctx.beginPath();
+  ctx.arc(cx,cy,r,0,Math.PI*2);
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // 外枠（エッジ）を引いて形を締める
+  ctx.strokeStyle = color === BLACK ? "rgba(0,255,180,0.5)" : "rgba(0,0,0,0.2)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.restore(); // 石本体の発光設定をリセット
+
+  // ===============================
+  // 3. 龍文字の描画（視認性強化）
+  // ===============================
+  ctx.save();
+
+  // 文字自体に内側から光るエフェクトを付与
+  ctx.shadowColor = color===BLACK
+    ? "rgba(0,255,180,0.9)"    // 鮮やかなネオングリーン
+    : "rgba(100,100,100,0.6)"; // メタリックグレー
+  ctx.shadowBlur = 2;  // 滲みを押さえる
+
+  ctx.fillStyle = color===BLACK
+    ? "rgba(0,255,180,1)"      // 輝くエメラルド
+    : "rgba(0,0,0,1)";      // 黒
+
+  ctx.font = `bold ${CELL * 0.62}px serif`; // わずかにサイズアップ
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  // 文字をクッキリさせるため、まず少し太い「縁取り」を描く
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = color === BLACK ? "rgba(0,0,0,0.8)" : "rgba(255,255,255,0.8)";
+  ctx.strokeText("龍", cx, cy);
+
+  // その上にメインの文字を塗りつぶし
+  ctx.fillText("龍", cx, cy);
+
+  ctx.restore(); // 文字の設定をリセット
+}
+
+
+// ===========================================
+// 龍マスかどうかを判定
+// 外周のマスがフェーズ2で龍石になる
+// ===========================================
+function isLoongCell(x,y){
+  return expanded && (x===0 || y===0 || x===SIZE-1 || y===SIZE-1);
+}
+
+// ===========================================
+// スコア計算：そのマスの点数を返す
+// フェーズ2（盤面拡張時）の外周は2点、それ以外は1点
+// x, y : マス座標
+// ===========================================
+function scoreOf(x, y) {
+  return expanded && (x === 0 || y === 0 || x === SIZE-1 || y === SIZE-1) ? 2 : 1;
+}
+
+// ===========================================
+// 情報更新（スコア・ターン・フェーズ表示）
+// ===========================================
+function updateInfo(){
+  let b=0,w=0;
+  // ===== スコア集計 =====
+  for(let y=0;y<SIZE;y++)for(let x=0;x<SIZE;x++){
+    if(board[y][x]===BLACK)b+=scoreOf(x,y);
+    if(board[y][x]===WHITE)w+=scoreOf(x,y);
+  }
+
+  // ===== スコアをUIに反映 =====
+  document.getElementById("score-black").textContent = b;
+  document.getElementById("score-white").textContent = w;
+
+  // ===== ターン表示更新 =====
+  document.getElementById("turn-text").textContent =
+    turn===BLACK ? "黒○Black's turn" : "白●White's turn";
+
+  // ===== フェーズ表示（PHASE 1 / PHASE 2） =====
+  const phaseUI = document.getElementById("phase-label");
+  if(expanded){  // PHASE 2
+    phaseUI.textContent = "PHASE 2";
+    phaseUI.style.borderColor = "#ff5500";
+    phaseUI.style.color       = "#ffccaa";
+    phaseUI.style.background  = "#331a00"; // optional: フェーズ2用背景色
+  } else {       // PHASE 1
+    phaseUI.textContent = "PHASE 1";
+    phaseUI.style.borderColor = "#00ffcc";
+    phaseUI.style.color       = "#00ffcc";
+    phaseUI.style.background  = "#004433"; // optional: フェーズ1用背景色
+  }
+}
+
+// ===========================================
+// ===== 入力（クリックで石を置く） =====
+// ===========================================
+canvas.addEventListener("click",e=>{
+  if(gameOver)return; // ゲーム終了後は無視
+
+  // Canvasの座標をマス座標に変換
+  const r=canvas.getBoundingClientRect();
+  const x=Math.floor((e.clientX-r.left)/CELL);
+  const y=Math.floor((e.clientY-r.top)/CELL);
+
+  // プレイヤーの番なら石を置く
+  // モードが2人対戦なら誰でも置ける
+  if(turn===BLACK || mode==="pvp") putStone(x,y);
+});
+
+// ===========================================
+// ===== リバーシロジック =====
+// ===========================================
+
+// 指定方向(dx, dy)にひっくり返せる石があるか判定
+// x, y: 置きたいマス座標
+// dx, dy: 方向ベクトル (-1,0,1)
+// 戻り値: trueならひっくり返せる
+function canFlip(x,y,dx,dy){
+  let nx=x+dx,ny=y+dy,f=false;
+  while(nx>=0&&ny>=0&&nx<SIZE&&ny<SIZE){
+    if(board[ny][nx]===-turn)f=true; // 相手の石ならひっくり返し候補
+    else if(board[ny][nx]===turn && f)return true; // 自分の石で挟める → OK
+    else break;                                 // 空マス or 自分の石がない場合はNG
+    nx+=dx; ny+=dy;
+  }
+  return false;
+}
+
+// 指定マスに置けるか判定
+function canPut(x,y){
+  if(board[y][x]!==EMPTY)return false; // 空マスでなければ不可
+  // 8方向をチェックして一つでもひっくり返せるなら置ける
+  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++)
+    if((dx||dy)&&canFlip(x,y,dx,dy))return true;
+  return false;
+}
+
+// 特定プレイヤー用に置けるか判定（CPUや先読み用）
+function canPutFor(player, x, y){
+  if(board[y][x] !== EMPTY) return false;
+
+  const origTurn = turn; // 現在のターンを保存
+  turn = player;         // 判定用にターンを切り替え
+
+  let ok = false;
+  for(let dy=-1;dy<=1;dy++){
+    for(let dx=-1;dx<=1;dx++){
+      if((dx||dy) && canFlip(x,y,dx,dy)){
+        ok = true;       // ひっくり返せる方向がある
+        break;
+      }
+    }
+    if(ok) break;
+  }
+
+  turn = origTurn; // ターンを元に戻す
+  return ok;
+}
+
+// ===========================================
+// ===== 石置き（効果音＋アニメ） =====
+// ===========================================
+function putStone(x, y){
+  // 人間のターンの時だけ、アニメ中かどうかを厳しくチェックする
+  // CPUの手番の時は、cpuTurn内で制御するためここでは弾かないようにします
+  // アニメ中、またはゲーム終了後、または龍覚醒演出中は入力を一切受け付けない（連続打ち防止）
+  if(mode === "cpu" && turn === WHITE) {
+     // CPUの場合はそのまま進行（または専用のガード）
+  } else {
+     if(isAnimating || gameOver || awakening) return; 
+  }
+
+  if(!canPut(x,y))return; // 置けない場所なら無視
+
+  // 入力をロックする
+  isAnimating = true;
+  
+  const flips=[];         // 反転する石を記録
+  const isLoongOrigin = expanded && isLoongCell(x, y); // 龍炎フラグ
+  board[y][x]=turn;       // 石を置く
+
+  // 8方向をチェックしてひっくり返す
+  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+    if((dx||dy)&&canFlip(x,y,dx,dy)){
+      let nx=x+dx,ny=y+dy;
+      while(board[ny][nx]===-turn){    // 相手の石をひっくり返す
+        board[ny][nx]=turn;
+        flips.push({
+          x:nx, y:ny, progress:0, loongFire: isLoongOrigin  // この反転は龍石由来か？
+        });
+        nx+=dx; ny+=dy;
+      }
+    }
+  }
+
+  // 石を置いた場所に基づいて効果音を決定
+  const sound = isLoongCell(x, y) ? stoneSoundLoong : stoneSoundNormal;
+  sound.currentTime = 0;
+  sound.play();
+
+  // 石を置くエフェクト→反転アニメの順で実行
+  // アニメーション完了後のコールバックで確実にフラグを制御
+  animateStoneEffect(
+    x, y, turn === BLACK ? "black" : "white",
+    () => {
+      // 石を置くエフェクトが終わったら反転アニメへ
+      animateFlips(flips);
+      // 注意：ここではまだ isAnimating は true のまま（反転が終わるまで待つ）
+    }
+  );
+}
+
+// ===========================================
+// ===== 石置きアニメーション =====
+// ===========================================
+function animateStoneEffect(x, y, color, callback){
+  // パーティクル演出を生成
+  createParticles(x, y, color); // ※別関数で光粒子を生成
+  const particles=[];
+  for(let i=0;i<12;i++){
+    particles.push({
+      x:x*CELL+CELL/2, y:y*CELL+CELL/2,   // 中心座標
+      dx:(Math.random()-0.5)*6, dy:(Math.random()-0.5)*6, // ランダム方向
+      alpha:1, size:Math.random()*3+2         // 透明度とサイズ
+    });
+  }
+  let frame=0, maxFrame=15;
+  
+  // expanded（フェーズ）ではなく、isLoongCell（場所）で判定
+  const sound = isLoongCell(x, y) ? stoneSoundLoong : stoneSoundNormal;
+  
+  sound.currentTime = 0;
+  sound.play();
+
+  function anim(){
+    frame++;
+    draw(); // 盤面を再描画
+    // パーティクル描画
+    particles.forEach(p=>{
+      ctx.beginPath();
+      ctx.arc(p.x,p.y,p.size,0,Math.PI*2);
+      ctx.fillStyle=`rgba(255,255,255,${p.alpha})`;
+      ctx.fill();
+      p.x+=p.dx; p.y+=p.dy; p.alpha-=0.06; // 徐々に消える
+    });
+    // 石自体も少し膨らむ演出
+    const scale=1+0.2*Math.sin(Math.PI*frame/maxFrame);
+    ctx.beginPath();
+    ctx.arc(x*CELL+CELL/2, y*CELL+CELL/2, (CELL/2-4)*scale, 0, Math.PI*2);
+    ctx.fillStyle=color; ctx.fill(); ctx.stroke();
+    if(frame<maxFrame)requestAnimationFrame(anim);
+    else if(callback) callback(); // アニメ終了後に反転アニメ
+  }
+  anim();
+}
+
+// ===========================================
+// ===== 石反転アニメ =====
+// ===========================================
+// 反転アニメーションを管理する関数
+// flips : 反転する石の配列（座標・進行度・龍炎フラグなどを含む）
+function animateFlips(flips){
+
+  // 現在のフレーム数（0 から開始）
+  let frame = 0;
+
+  // アニメーション全体のフレーム数
+  // 大きいほど反転がゆっくりになり、演出を体感しやすくなる
+  const maxFrame = 18;
+
+  // 1フレームごとに呼ばれるアニメーション処理
+  function anim(){
+    frame++;
+
+    // 反転する全ての石に対して進行度を更新
+    flips.forEach(f => {
+
+      // 0.0 ～ 1.0 の正規化された進行度
+      // 0 = 反転開始、1 = 反転完了
+      let t = frame / maxFrame;
+
+      // --- 龍炎演出 ---
+      // フェーズ2で龍石由来の反転（loongFire === true）の場合、
+      // 反転の中間（石が最も潰れる瞬間）だけ時間を引き伸ばす
+      //
+      // これにより：
+      // ・石の面積が最小になる瞬間が目に見える
+      // ・龍が介入している「重さ」「違和感」を演出できる
+      if(f.loongFire && t > 0.4 && t < 0.6){
+        // 0.4～0.6 の区間を圧縮し、進行を遅らせる
+        // 見た目としては「一瞬ためが入る」動きになる
+        t = 0.4 + (t - 0.4) * 0.4;
+      }
+
+      // 計算した進行度を石に反映
+      // 描画側ではこの progress を使ってスケールや色を決定する
+      f.progress = t;
+    });
+
+    // 現在の進行度を元に盤面を再描画
+    // 反転中の石は draw() 内で特別な描画が行われる
+    draw(flips);
+
+    // まだアニメーションが続く場合は次のフレームへ
+    if(frame < maxFrame){
+      requestAnimationFrame(anim);
+    }else{
+      // 全ての反転が完了したらターン終了処理へ
+      // 次のプレイヤー or CPU の行動に移る
+      endTurn();
+    }
+  }
+
+  // アニメーション開始
+  anim();
+}
+
+// ===========================================
+// ===== ターン処理 =====
+// ===========================================
+
+// 盤面に置かれている石の総数を数える
+function countStones(){
+  return board.flat().filter(v => v !== EMPTY).length;
+}
+
+// 指定プレイヤー p が置ける場所があるかチェック
+function hasMove(p){
+  for(let y=0;y<SIZE;y++){
+    for(let x=0;x<SIZE;x++){
+      if(canPutFor(p, x, y)) return true;
+    }
+  }
+  return false;
+}
+
+// ターン終了処理
+function endTurn(){
+  // === フェーズ2への拡張チェック ===
+  // 石が50個以上でまだフェーズ2でない場合は盤面を拡張
+  if(!expanded && countStones() >= 50){
+    // 拡張アニメ開始時。拡張アニメ終了後に endTurn が再送される
+    animateExpandBoard(); // 10x10へ拡張演出
+    return; // 拡張中はターンを切り替えない
+  }
+
+  // === ターン切り替え ===
+  turn*=-1; // 黒⇔白
+
+  // === パス判定 ===
+  if(!hasMove(turn)){ // 次の手がない場合
+    if(prevPass){         // 前もパスならゲーム終了
+      endGame();
+      isAnimating = false; // ゲーム終了時は解放
+      return;
+    }
+    prevPass=true;     // 今回はパス
+    showPass(()=>{     // パス演出
+      draw();
+      updateInfo();
+      endTurn();         // パスしたらもう一度ターン終了処理
+    });
+    return;
+  }
+
+  prevPass=false;       // パスではない場合
+
+  // === UI更新 ===
+  draw();        // 盤面描画
+  updateInfo();  // スコア・ターン情報更新
+  updateFogMessage(); // ★ 煙霧メッセージ更新
+
+  // ここでロックを解除！これで次の入力が可能になる
+  isAnimating = false;
+
+  // === CPUの手番 ===
+  if(mode === "cpu" && turn === WHITE && !gameOver){
+    // CPUが打つ前に入力ロックを再度かける（人間がCPUの番に打てないようにする）
+    isAnimating = true;
+
+    setTimeout(cpuTurn, 400); // 少し間を置いて自動手番
+  }
+}
+
+// ===========================================
+// ===== フェーズ2：拡張盤面 =====
+// ===========================================
+
+// フェーズ2演出 + 盤面拡張を開始
+function animateExpandBoard(){
+  expanded=true; // フェーズ2フラグON
+  document.body.classList.add("phase2"); // 背景演出切替
+  phaseLabel.textContent="フェーズ2：拡張盤面"; // UI表示
+  playBGM(); // フェーズ2用BGM切替
+
+  // 龍覚醒アニメ用
+  awakening = true;
+  awakeningFrame = 0;
+
+  // 覚醒演出アニメ
+  function awakeningAnim(){
+    awakeningFrame++;
+    resizeCanvas();          // 画面サイズに合わせて自動調整
+    drawLoongAwakening();   // 龍の光アニメ描画
+
+    if(awakeningFrame < 80){
+      requestAnimationFrame(awakeningAnim); // 80フレームまでループ
+    }else{
+      awakening = false;      // 覚醒演出終了
+      expandBoardCore();      // 実際の盤面拡張処理
+    }
+  }
+
+  awakeningAnim(); // アニメ開始
+}
+
+// 実際に盤面を 8x8 → 10x10 に拡張
+function expandBoardCore(){
+  const oldSize=SIZE, newSize=10;
+  // 新しい盤面を作る
+  const nb=Array.from({length:newSize},()=>Array(newSize).fill(EMPTY));
+
+  // 既存の石を中央にコピー（1マスずつシフト）
+  for(let y=0;y<oldSize;y++)
+    for(let x=0;x<oldSize;x++)
+      nb[y+1][x+1]=board[y][x];
+
+  SIZE = newSize; // 盤面サイズ更新
+  board = nb;     // 盤面入れ替え
+
+  resizeCanvas(); // キャンバスサイズを調整。フェーズ2で盤面サイズが物理的に拡張される
+  draw();         // 新盤面描画
+  updateInfo();   // スコア・ターン情報更新
+  endTurn();      // 次の手番開始
+}
+
+// 盤面アニメ用描画関数（新盤面の石を描画するだけ）
+function drawBoardAnim(nb, newSize){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  for(let y=0; y<newSize; y++){
+    for(let x=0; x<newSize; x++){
+      // 外周は龍ポイント色
+      if(x===0||y===0||x===newSize-1||y===newSize-1){
+        ctx.fillStyle="#0ef05a";
+        ctx.fillRect(x*CELL,y*CELL,CELL,CELL);
+      }
+
+      ctx.strokeRect(x*CELL,y*CELL,CELL,CELL);
+
+      // 石が置かれているマスは描画
+      if(nb[y][x]){
+        ctx.beginPath();
+        ctx.arc(x*CELL+CELL/2, y*CELL+CELL/2, CELL/2-4, 0, Math.PI*2);
+        ctx.fillStyle = nb[y][x] === BLACK ? "black" : "white";
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+  }
+}
+
+// ===========================================
+// ===== パス（置けるマスがない場合の演出） =====
+// ===========================================
+function showPass(callback){
+  // パスが出たら煙霧を即解除
+  fogActive = false;
+
+  manageFogBGM(false); // パス時に通常BGMへ戻す
+  
+  // 画面中央に「PASS」を表示
+  passOverlay.classList.add("show");
+  // 0.8秒後に非表示に戻す
+  setTimeout(()=>{
+    passOverlay.classList.remove("show");
+    // 必要ならコールバック処理を実行（ターン終了など）
+    if(callback)callback();
+  },800);
+}
+
+// ===========================================
+// ===== ゲーム終了・勝利判定 =====
+// ===========================================
+function endGame(){
+  gameOver = true;
+  manageFogBGM(false); // ゲーム終了時に通常BGMへ戻す（または適宜停止）
+
+  let bScore = 0, wScore = 0;
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      if (board[y][x] === BLACK) bScore += scoreOf(x, y);
+      if (board[y][x] === WHITE) wScore += scoreOf(x, y);
+    }
+  }
+
+  if (isFoggy()) fogActive = false;
+
+  setTimeout(() => {
+    // 1. ターン表示（turn-text）を非表示にする
+    // 完全に消すのではなく、中身を空にすることでレイアウト崩れを防ぎつつ非表示にします
+    const turnText = document.getElementById("turn-text");
+    if (turnText) turnText.textContent = "";
+
+    // 2. 勝敗メッセージの決定
+    const resultMessage =
+      bScore > wScore ? "黒○WIN！" :
+      wScore > bScore ? "白●WIN！" :
+      "DRAW";
+
+    // 3. info-rowの中央に結果を表示
+    const infoRow = document.querySelector(".info-row"); // info-rowを取得
+    if (infoRow) {
+      // 既存の結果表示があれば削除
+      const oldRes = document.getElementById("final-result-center");
+      if(oldRes) oldRes.remove();
+
+      // info-rowに position: relative を強制（中央配置の基準にするため）
+      infoRow.style.position = "relative";
+
+      // 新しい結果用要素を作成
+      const resultDiv = document.createElement("div");
+      resultDiv.id = "final-result-center";
+      resultDiv.textContent = resultMessage;
+
+      // スタイリング
+      Object.assign(resultDiv.style, {
+        position: "absolute",
+        left: "50%",
+        top: "50%",
+        transform: "translate(-50%, -50%)", // info-rowの真ん中に固定
+        fontSize: "1.6rem", // 少し大きめに
+        fontWeight: "900",
+        color: "#ffd700",
+        textShadow: "0 0 10px rgba(0,0,0,0.8), 0 0 20px rgba(255,215,0,0.5)",
+        zIndex: "100",
+        pointerEvents: "none",
+        whiteSpace: "nowrap",
+        letterSpacing: "0.05em",
+        fontFamily: "'serif'" // 龍の雰囲気に合わせて
+      });
+
+      infoRow.appendChild(resultDiv);
+    }
+
+    // 4. 勝者の石をハイライト表示
+    const highlight = [];
+    for (let y = 0; y < SIZE; y++) {
+      for (let x = 0; x < SIZE; x++) {
+        if (board[y][x] === BLACK && bScore > wScore) highlight.push({ x, y });
+        if (board[y][x] === WHITE && wScore > bScore) highlight.push({ x, y });
+      }
+    }
+    draw(highlight); 
+
+    if (isHiddenMode && isFoggy()) fogActive = true;
+  }, 800);
+}
+
+// ===========================================
+// CPU（AI）強化用 石の仮置き
+// ===========================================
+// AIシミュレーション用：石を置き、ひっくり返った座標を記録する
+function simulatePutAI(x, y, p) {
+  const flipped = [];
+  board[y][x] = p; // 置く
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if ((dx || dy) && canFlip(x, y, dx, dy)) {
+        let nx = x + dx, ny = y + dy;
+        while (board[ny][nx] === -p) {
+          board[ny][nx] = p; // ひっくり返す
+          flipped.push({ x: nx, y: ny }); // 座標を記録
+          nx += dx; ny += dy;
+        }
+      }
+    }
+  }
+  return flipped;
+}
+
+// AIシミュレーション用：盤面を完全に元に戻す
+function undoPutAI(x, y, p, flipped) {
+  board[y][x] = EMPTY; // 置いた石を消す
+  for (const pos of flipped) {
+    board[pos.y][pos.x] = -p; // ひっくり返した石を相手の色に戻す
+  }
+}
+
+// ===========================================
+// ===== CPU（AI）手番処理 =====
+// ===========================================
+function cpuTurn(){
+  // === 安全ガード ===
+  if(gameOver) return;     // ゲーム終了後は何もしない
+  if(awakening) return;    // フェーズ2拡張演出中は待機
+  if(turn !== WHITE) return; // CPUは白なので、黒の番ならスキップ
+
+  // === CPUの有効手を探す ===
+  const moves = [];
+  for(let y=0; y<SIZE; y++){
+    for(let x=0; x<SIZE; x++){
+      if(canPut(x,y)){ // 置ける場所だけ
+        moves.push({
+          x, y,
+          score: evaluateMove(x,y,WHITE) // 仮想的に置いたときのスコアを評価
+        });
+      }
+    }
+  }
+
+  // 置ける場所がない場合はターン終了（パス含む）
+  if(moves.length === 0){
+    endTurn();
+    return;
+  }
+
+  // 煙霧の中での「惑わされ」ロジック
+  // 煙霧モードON かつ 煙霧が発生している場合、30%の確率で「適当な手」を打つ
+  if (isFoggy() && Math.random() < 0.3) {
+    // スコアに関係なく、置ける場所から完全にランダムに選択
+    const randomChoice = moves[Math.floor(Math.random() * moves.length)];
+    putStone(randomChoice.x, randomChoice.y);
+    return; // ここで終了
+  }
+  
+  // === 最適手を選ぶ ===
+  let bestScore = -Infinity;
+  let bestMoves = [];
+  for(const m of moves){
+    if(m.score > bestScore){
+      // 今までよりスコアが高ければ更新
+      bestScore = m.score;
+      bestMoves = [m];
+    }else if(m.score === bestScore){
+      // 同じスコアなら候補に追加（ランダム選択用）
+      bestMoves.push(m);
+    }
+  }
+
+  // 候補の中からランダムで1手を選ぶ
+  const choice = bestMoves[
+    Math.floor(Math.random() * bestMoves.length)
+  ];
+
+  // 石を置く（ここでアニメ・反転処理も呼ばれる）
+  putStone(choice.x, choice.y);
+
+  // 煙霧モードかつ煙霧が発生している時、CPUの思考を少し「雑」にする（オプション）
+  let errorRate = (isFoggy()) ? 0.3 : 0; 
+  if(Math.random() < errorRate) {
+     // 最善手ではなく、ランダムな手を選ぶようにロジックを分岐させる
+  }
+}
+
+// ==========================================
+// CPU評価関数（石を置いた時の価値を計算）
+// 難易度別に振る舞いを変えて、CPUの強さを調整
+// ==========================================
+//
+// easy   : 単純に石数を増やす（初心者向け）
+// medium : 1手先まで読んで相手の動きを考慮
+// hard   : 角や危険マスなど位置的価値を評価
+
+function evaluateMove(x, y, p){
+  let diff = difficulty;
+
+  // 煙霧中はCPU難易度を一段階下げる（easyの場合はそのまま、masterの場合は弱体化せず）
+  if (isFoggy()) {
+    // master以外は一段階下げる
+    if (diff === "hard")   diff = "medium";
+    else if (diff === "medium") diff = "easy";
+    // masterの場合は diff を変えず、そのまま evaluateMaster へ進む
+  }
+
+  switch(diff){
+    case "easy":   return evaluateEasy(x, y, p);
+    case "medium": return evaluateMedium(x, y, p);
+    case "hard":   return evaluateHard(x, y, p);
+    case "master": return evaluateMaster(x, y, p); // 達人専用
+    default:       return evaluateEasy(x, y, p);
+  }
+
+}
+
+// ==========================================
+// 初級評価関数：置いたら何個ひっくり返せるかだけを評価
+// ==========================================
+function evaluateEasy(x, y, p){
+  // まずそのマスの基本スコア（フェーズ2なら2点、通常1点）
+  let score = scoreOf(x,y);
+
+  // 全方向チェック（上下左右＋斜め）
+  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+    if(dx===0 && dy===0) continue;
+    let nx=x+dx, ny=y+dy, cnt=0;
+    
+    // ひっくり返せる相手の石を数える
+    while(nx>=0 && ny>=0 && nx<SIZE && ny<SIZE && board[ny][nx]===-p){
+      cnt++;
+      nx+=dx; ny+=dy;
+    }
+    // 最後に自分の石で挟めるなら加点
+    if(nx>=0 && ny>=0 && nx<SIZE && ny<SIZE && board[ny][nx]===p){
+      score += cnt;
+    }
+  }
+  return score;
+}
+
+// ==========================================
+// 中級評価関数：1手先の相手の得点を考慮
+// ==========================================
+function evaluateMedium(x, y, p){
+  // まず初級評価で基本スコアを計算
+  let score = evaluateEasy(x, y, p);
+
+  // --- 仮に石を置くシミュレーションを実行 ---
+  const flipped = simulatePutAI(x, y, p);
+
+  // 相手（-p）が次に最も得する手を調べる
+  let opponentBest = 0;
+  for(let yy=0;yy<SIZE;yy++){
+    for(let xx=0;xx<SIZE;xx++){
+      if(canPutFor(-p, xx, yy)){
+        opponentBest = Math.max(opponentBest, evaluateEasy(xx, yy, -p));
+      }
+    }
+  }
+
+  // --- 盤面を完全復元 ---
+  undoPutAI(x, y, p, flipped);
+
+  // 相手が得する手を嫌う（相手の得点を減点）
+  score -= opponentBest * 0.7;
+  return score;
+}
+
+
+// ==========================================
+// 上級用補助関数：角や危険マスを判定
+// ==========================================
+function isCorner(x,y){
+  return (x===0 && y===0) ||
+         (x===0 && y===SIZE-1) ||
+         (x===SIZE-1 && y===0) ||
+         (x===SIZE-1 && y===SIZE-1);
+}
+
+function isCornerAdjacent(x,y){
+  // 角の隣マス（危険マス）判定
+  return (x<=1 && y<=1) ||
+         (x<=1 && y>=SIZE-2) ||
+         (x>=SIZE-2 && y<=1) ||
+         (x>=SIZE-2 && y>=SIZE-2);
+}
+
+// ==========================================
+// 上級評価関数：evaluateMedium をベースにせず、「盤面の形（評価マップ）」を最優先で評価する。
+// ==========================================
+function evaluateHard(x, y, p) {
+  const totalStones = countStones();
+  
+  // 1. 基本スコアの初期化
+  let score = 0;
+  
+  // 2. フェーズに応じたマップ評価（WEIGHT_MAPの参照）
+  let score8 = (WEIGHT_MAP_8[y] && WEIGHT_MAP_8[y][x] !== undefined) ? WEIGHT_MAP_8[y][x] : 0;
+  let score10 = (WEIGHT_MAP_10[y] && WEIGHT_MAP_10[y][x] !== undefined) ? WEIGHT_MAP_10[y][x] : 0;
+  
+  if (!expanded) {
+    // フェーズ1：32手（拡張）に向かうにつれ、徐々に10x10の価値観を混ぜる
+    const futureWeight = Math.min(totalStones / 32, 0.5); 
+    score = (score8 * (1 - futureWeight)) + (score10 * futureWeight);
+  } else {
+    // フェーズ2：完全に10x10の価値観へ移行
+    score = score10;
+  }
+
+  // ==========================================
+  // 【追加】角周辺の動的ペナルティロジック
+  // ==========================================
+  // 角の隣（X打ち、C打ち）を判定
+  if (!isCorner(x, y) && isCornerAdjacent(x, y)) {
+    // このマスに対応する角の座標を算出
+    const targetCornerX = x <= (SIZE / 2 - 1) ? 0 : SIZE - 1;
+    const targetCornerY = y <= (SIZE / 2 - 1) ? 0 : SIZE - 1;
+
+    // 角がまだ空きマス（EMPTY）なら、その隣に打つのは致命的な悪手とする
+    if (board[targetCornerY][targetCornerX] === EMPTY) {
+      score -= 1500; 
+    } 
+    // もし角に相手の石がある場合、そこはもう危険ではないためペナルティを相殺
+    else if (board[targetCornerY][targetCornerX] === -p) {
+      score += 500;
+    }
+  }
+  // ==========================================
+
+  // 3. 開放度ペナルティの計算
+  let openness = 0;
+  const flipped = simulatePutAI(x, y, p); // シミュレーション開始
+  
+  // 置いた石および裏返した石の周囲にどれだけ空きマスができるかを確認
+  for (const pos of [{x, y}, ...flipped]) {
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        let nx = pos.x + dx, ny = pos.y + dy;
+        if (nx >= 0 && ny >= 0 && nx < SIZE && ny < SIZE && board[ny][nx] === EMPTY) {
+          openness++; 
+        }
+      }
+    }
+  }
+  undoPutAI(x, y, p, flipped); // シミュレーション終了（盤面を戻す）
+
+  // 4. 進行度に応じた最終スコア調整
+  const progress = expanded ? (totalStones / (SIZE * SIZE)) : (totalStones / 32);
+  
+  if (progress < 0.85) {
+    // 中盤までは開放度（相手に与える自由）を極端に嫌う
+    score -= (openness * 15); 
+  } else {
+    // 終盤（85%以降）は、石の獲得枚数を優先する
+    score += flipped.length * 10;
+  }
+
+  return score;
+}
+
+// 達人用：4辺の「形」を評価する関数
+function evaluateEdgePatterns(p) {
+  let edgeScore = 0;
+
+  // 4つの辺の座標セット（左端, 右端, 固定座標, 走査方向）
+  // 上辺, 下辺, 左辺, 右辺
+  const edges = [
+    { startX: 0, startY: 0, dx: 1, dy: 0, length: SIZE }, // 上
+    { startX: 0, startY: SIZE - 1, dx: 1, dy: 0, length: SIZE }, // 下
+    { startX: 0, startY: 0, dx: 0, dy: 1, length: SIZE }, // 左
+    { startX: SIZE - 1, startY: 0, dx: 0, dy: 1, length: SIZE }  // 右
+  ];
+
+  for (const edge of edges) {
+    let line = [];
+    for (let i = 0; i < edge.length; i++) {
+      line.push(board[edge.startY + i * edge.dy][edge.startX + i * edge.dx]);
+    }
+
+    // 自分の石(P)、相手の石(O)、空き(.)の文字列に変換
+    let s = "";
+    for (let stone of line) {
+      if (stone === p) s += "P";
+      else if (stone === -p) s += "O";
+      else s += ".";
+    }
+
+    // --- パターン評価 ---
+    // 1. 山 (Mountain): 両端が空いていて、中央が自分の石で埋まっている（非常に強い）
+    if (s.includes(".PPPP.")) edgeScore += 600;
+
+    // 2. ウィング (Wing): 片方の角の隣まで自分の石が伸び、もう片方が空いている（危険）
+    if (s === ".PPPPP.." || s === "..PPPPP.") edgeScore -= 500; // 慎重になりすぎて辺を全く取らなくなったらこの数値を少し減らす
+    if (s === ".PPPP.." || s === "..PPPP.") edgeScore -= 600;
+
+    // 3. 相手にウィングを作らせている場合（チャンス）
+    if (s === ".OOOOO.." || s === "..OOOOO.") edgeScore += 800;
+
+    // 4. C打ち(角の隣の辺)に自分の石があり、角が空いている（弱点）
+    if (s.startsWith(".P") && line[0] === EMPTY) edgeScore -= 400;
+    if (s.endsWith("P.") && line[edge.length - 1] === EMPTY) edgeScore -= 400;
+  }
+
+  return edgeScore;
+}
+
+// ==========================================
+// 達人評価関数：フェーズに応じた角の重要性と4手先読み
+// ==========================================
+function evaluateMaster(x, y, p) {
+  // --- 1手目（自分） ---
+  const flipped1 = simulatePutAI(x, y, p);
+  
+  // 相手の有効手
+  let opponentMoves = [];
+  for(let yy=0; yy<SIZE; yy++) {
+    for(let xx=0; xx<SIZE; xx++) {
+      if(canPutFor(-p, xx, yy)) opponentMoves.push({x:xx, y:yy});
+    }
+  }
+
+  if (opponentMoves.length === 0) {
+    undoPutAI(x, y, p, flipped1);
+    return 15000; // 相手をパスに追い込む手
+  }
+
+  // ミニマックスの初期化
+  let worstCaseForMe = Infinity;
+
+  // --- 2手目（相手）のループ ---
+  for (let om of opponentMoves) {
+    const flipped2 = simulatePutAI(om.x, om.y, -p);
+    
+    // 相手が角を取る手は、計算するまでもなく最悪とみなす（枝刈り）
+    if (isCorner(om.x, om.y)) {
+      worstCaseForMe = Math.min(worstCaseForMe, -20000);
+      undoPutAI(om.x, om.y, -p, flipped2);
+      continue;
+    }
+
+    // 自分の3手目候補
+    let myBestResponse = -Infinity;
+    let myMoves = [];
+    for(let yyy=0; yyy<SIZE; yyy++) {
+      for(let xxx=0; xxx<SIZE; xxx++) {
+        if(canPutFor(p, xxx, yyy)) myMoves.push({x:xxx, y:yyy});
+      }
+    }
+
+    if (myMoves.length === 0) {
+      myBestResponse = -15000; // 自分がパスさせられる
+    } else {
+      // --- 3手目（自分）のループ ---
+      for (let mm of myMoves) {
+        const flipped3 = simulatePutAI(mm.x, mm.y, p);
+        
+        // --- 4手目（相手）の「最善の妨害」を評価 ---
+        // ここでは相手の全手をループすると重いため、
+        // 「相手が次に打てる最も価値の高いマスのスコア」を引くことで4手読みとする
+        let opponentBestFollowUp = -Infinity;
+        for(let y4=0; y4<SIZE; y4++) {
+          for(let x4=0; x4<SIZE; x4++) {
+            if(canPutFor(-p, x4, y4)) {
+              // 相手（-p）にとっての評価値を算出
+              let val = evaluateHard(x4, y4, -p);
+              if (val > opponentBestFollowUp) opponentBestFollowUp = val;
+            }
+          }
+        }
+        
+        // 3手目の結果スコア = (自分の盤面評価) - (相手の4手目の反撃)
+        let currentScore = (evaluateHard(mm.x, mm.y, p) + evaluateEdgePatterns(p)) - (opponentBestFollowUp || 0);
+        
+        if (currentScore > myBestResponse) myBestResponse = currentScore;
+        
+        undoPutAI(mm.x, mm.y, p, flipped3);
+      }
+    }
+
+    undoPutAI(om.x, om.y, -p, flipped2);
+    // 相手は、私の最高評価（myBestResponse）を最小化する
+    if (myBestResponse < worstCaseForMe) worstCaseForMe = myBestResponse;
+  }
+
+  undoPutAI(x, y, p, flipped1);
+  return worstCaseForMe;
+}
+
+
+// ==========================================
+// フェーズ2：龍覚醒演出アニメ描画
+// ==========================================
+function drawLoongAwakening(){
+  // 画面クリア
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  // -----------------------
+  // 盤面のマス枠だけ描く
+  // -----------------------
+  for(let y=0;y<SIZE;y++){
+    for(let x=0;x<SIZE;x++){
+      ctx.strokeStyle="#000";
+      ctx.strokeRect(x*CELL,y*CELL,CELL,CELL);
+    }
+  }
+
+  // -----------------------
+  // 外周マスの発光（時計回りに進む）
+  // -----------------------
+  const total = (SIZE-1)*4;            // 外周マスの総数（1周）
+  const progress = Math.floor(awakeningFrame / 3); // フレーム進行に応じた光の進み
+
+  ctx.fillStyle = "rgba(0,255,120,0.35)"; // 緑っぽい発光
+
+  let count = 0;
+  for(let i=0;i<SIZE;i++){
+    // 時計回りの外周パスを生成
+    const path = [
+      {x:i,y:0},               // 上辺左→右
+      {x:SIZE-1,y:i},          // 右辺上→下
+      {x:SIZE-1-i,y:SIZE-1},   // 下辺右→左
+      {x:0,y:SIZE-1-i}         // 左辺下→上
+    ];
+    for(const p of path){
+      if(count <= progress){
+        ctx.fillRect(p.x*CELL,p.y*CELL,CELL,CELL);
+      }
+      count++;
+    }
+  }
+
+  // -----------------------
+  // 中央テキスト（演出のクライマックス）
+  // -----------------------
+  if(awakeningFrame > 10){ // 途中から文字を表示
+    ctx.fillStyle = "rgba(255,255,255,0.9)";
+    ctx.font = `bold ${CELL}px serif`;
+    ctx.textAlign="center";
+    ctx.textBaseline="middle";
+    ctx.fillText("龍、覚醒", canvas.width/2, canvas.height/2 - CELL/2);
+    ctx.fillText("Loong Awakens", canvas.width/2, canvas.height/2 + CELL/2);
+  }
+}
+
+// ==========================================
+// パーティクル演出（石置きエフェクト用）
+// ==========================================
+
+// 指定座標にパーティクルを生成して配列に追加
+function createParticles(x, y, color){
+  for(let i=0;i<10;i++){
+    particles.push({
+      // 初期位置は石の中心
+      x: x*CELL + CELL/2,
+      y: y*CELL + CELL/2,
+      // ランダムな速度で飛び散る
+      vx:(Math.random()-0.5)*6,
+      vy:(Math.random()-0.5)*6,
+      // 徐々に消えるライフ値
+      life:1,
+      color
+    });
+  }
+}
+
+// 毎フレーム呼び出してパーティクルを更新・描画
+function updateParticles(){
+  // 配列を逆ループ（削除しながらでも安全）
+  for(let i=particles.length-1;i>=0;i--){
+    const p = particles[i];
+    // 位置を速度分だけ移動
+    p.x += p.vx;
+    p.y += p.vy;
+    // ライフを減らす（透明度の指標）
+    p.life -= 0.05;
+
+    if(p.life <= 0){
+      // ライフが尽きたら配列から削除
+      particles.splice(i,1);
+    }else{
+      // 透明度をライフに比例させて描画
+      ctx.globalAlpha = p.life;
+      ctx.fillStyle = p.color;
+      ctx.fillRect(p.x, p.y, 3, 3); // 小さな四角で表現
+    }
+  }
+  // 描画後は透明度をリセット
+  ctx.globalAlpha = 1;
+}
+
+// ==========================================
+// モーダル画面からゲーム開始
+// ==========================================
+function startFromModal(){
+  // 煙霧モード（盤面が一部隠れる特殊ルール）
+  // 隠し入力の値が "on" なら true、そうでなければ false
+  isHiddenMode = (document.getElementById("hiddenModeTick").value === "on");
+
+  // モーダル内の対戦形式セレクトを取得
+  const level = document.getElementById("cpuLevelModal").value;
+
+  if(level === "none"){
+    // CPUを使わない「2人対戦」
+    mode = "pvp";
+  }else{
+    // CPU戦（難易度はセレクト値をそのまま使用）
+    mode = "cpu";
+    difficulty = level; // 難易度設定
+  }
+
+  // タイトルBGMをフェードアウト、または即座に停止
+  bgmTitle.pause();
+  bgmTitle.currentTime = 0;
+  
+  // スタートモーダルを閉じる（以降はゲーム画面）
+  document.getElementById("startModal").style.display = "none";
+
+  // ゲーム画面UIを表示
+  document.getElementById("returnBtn").style.display = "block";
+
+  // スタート時に隠していたUIバーを再表示
+  const uiContainer = document.getElementById("ui-container");
+  if (uiContainer) uiContainer.style.visibility = "visible";
+
+  // startGameCore は副作用が大きいため、必ず1回だけ呼ぶ
+  // （盤面初期化 / BGM開始 / 描画ループ開始 などを含む）
+  startGameCore();
+}
+
+// 石を隠すべきフェーズ（30個、70個）かどうかを判定
+function isFoggy() {
+  if (!isHiddenMode) return false;
+
+  const count = countStones();
+
+  // 煙霧が出ていない場合：発生条件チェック
+  if (!fogActive) {
+    if (fogCount === 0 && count === 30) {
+      fogActive = true;
+      fogCount = 1;
+    } else if (fogCount === 1 && count === 70) {
+      fogActive = true;
+      fogCount = 2;
+    }
+  }
+
+  // 煙霧が出ている場合：解除条件チェック
+  // 32個、72個が置かれたら解除
+  if (fogActive) {
+    if (
+      (fogCount === 1 && count >= 32) ||
+      (fogCount === 2 && count >= 72)
+    ) {
+      fogActive = false;
+    }
+  }
+
+  return fogActive;
+}
+
+// ==========================================
+// 煙霧メッセージ表示制御
+// ==========================================
+const fogMessage = document.getElementById("fogMessage");
+
+function updateFogMessage(){
+  // 煙霧モードでなければ常に非表示
+  if (!isHiddenMode) {
+    manageFogBGM(false); // 念のため解除
+    fogMessage.className = "fog-message";
+    fogMessage.textContent = "";
+    return;
+  }
+
+  const count = countStones();
+  // 条件：29個目(予告)〜32個目(終了) および 69個目(予告)〜72個目(終了)
+  const isFogTime = (count >= 28 && count < 32) || (count >= 68 && count < 72);
+  
+  manageFogBGM(isFogTime);
+  
+  // クラス初期化
+  fogMessage.className = "fog-message";
+  fogMessage.textContent = "";
+
+  // ===== ① 予兆 =====
+  if (
+    (count >= 28 && count < 30) ||
+    (count >= 68 && count < 70)
+  ) {
+    fogMessage.textContent = "煙霧接近 Smoke Coming";
+    fogMessage.classList.add("warning", "show");
+  }
+  // ===== ② 煙霧中 =====
+  else if (
+    (count >= 30 && count < 32) ||
+    (count >= 70 && count < 72)
+  ) {
+    fogMessage.textContent = "煙霧中! Smoke Now!";
+    fogMessage.classList.add("active", "show");
+  }
+  // ===== ③ 解除 =====
+  else if (
+    (count >= 32 && count < 34) ||
+    (count >= 72 && count < 74)
+  ) {
+    fogMessage.textContent = "煙霧終了 Smoke Gone.";
+    fogMessage.classList.add("clear", "show");
+  }
+}
+
+//
+// 煙霧用BGMの再生・ミュート制御
+// @param {boolean} active - 煙霧BGMを鳴らすべきかどうか
+//
+function manageFogBGM(active) {
+  if (!bgmOn) {
+    bgmFog.pause();
+    return;
+  }
+
+  const currentBGM = expanded ? bgm2 : bgm1;
+
+  if (active) {
+    // 煙霧BGMが鳴っていない場合のみ再生開始
+    if (bgmFog.paused) {
+      bgmFog.currentTime = 0;
+      bgmFog.play().catch(e => console.log("Fog BGM Error:", e));
+    }
+    // 通常BGMをミュート
+    currentBGM.muted = true;
+  } else {
+    // 煙霧BGMを停止
+    bgmFog.pause();
+    // 通常BGMのミュート解除
+    currentBGM.muted = false;
+  }
+}
+
+// ==========================================
+// 戻るボタン関連の処理
+// ==========================================
+// 盤面の初期化
+function initializeBoard() {
+  const SIZE = gameState.SIZE; // ゲーム設定に基づく盤面サイズ
+  let board = Array(SIZE).fill().map(() => Array(SIZE).fill(gameState.CELL));  // 盤面を空にする
+  // 初期配置が必要な場合、ここで設定（例：オセロなら中央4つの石）
+  // board[3][3] = board[4][4] = BLACK;
+  // board[3][4] = board[4][3] = WHITE;
+  return board;
+}
+
+// ゲームのリセット処理を行う関数
+function resetGame() {
+  resetGameState();      // 内部データのリセット
+  resetSpecialStates();  // 演出・特殊状態のリセット
+  resetUI();             // UI表示のリセット
+
+  // リセット時も連続打ち防止ロックを解除
+  isAnimating = false; 
+
+  // --- 追加：盤面描画の物理的な消去 ---
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  
+  // --- 追加：BGMを止める ---
+  if(bgm1) { bgm1.pause(); bgm1.muted = false; }
+  if(bgm2) { bgm2.pause(); bgm2.muted = false; }
+  if(bgmFog) { bgmFog.pause(); }
+}
+
+// UIのリセット
+function resetUI() {
+  // 1. スコア横の勝利メッセージを削除
+  const resultInline = document.getElementById("final-result-inline");
+  if (resultInline) resultInline.remove();
+
+  // 2. セレクター中央に表示した勝敗メッセージを削除
+  const finalResult = document.getElementById("final-result-center");
+  if (finalResult) finalResult.remove();
+
+  // 3. ターン表示を復活
+  updateInfo(); 
+
+  document.getElementById("startModal").style.display = "flex"; 
+  document.getElementById("ui-container").style.visibility = "hidden";
+  document.getElementById("returnBtn").style.display = "none";
+
+  const resultOverlay = document.getElementById("resultOverlay");
+  if (resultOverlay) {
+    resultOverlay.classList.remove("show");
+    resultOverlay.innerHTML = ""; 
+  }
+
+  // fogメッセージ初期化
+  const fogMsg = document.getElementById("fogMessage");
+  if(fogMsg) {
+    fogMsg.textContent = "";
+    fogMsg.className = "fog-message";
+  }
+
+  // ==========================
+  // 難易度を完全リセット
+  // ==========================
+  currentDiffIndex = 1;   // EASY
+  applyDifficultyUI();
+
+  // ==========================
+  // 煙霧を完全リセット
+  // ==========================
+  isFogEnabled = false;
+  applyFogUI();
+
+  if (bgmOn) bgmTitle.play();
+}
+
+// 特殊状態（煙霧やアニメーションなど）のリセット
+function resetSpecialStates() {
+  // 盤面サイズを初期状態(8)に強制リセット
+  SIZE = 8;
+  
+  // 拡張フラグの全リセット（gameStateとグローバル両方）
+  gameState.expanded = false; 
+  expanded = false; 
+  document.body.classList.remove("phase2"); // 背景演出の解除
+
+  // 煙霧システムのリセット
+  fogActive = false;
+  fogOpacity = 0;
+  fogCount = 0;
+
+  // アニメーション・粒子のリセット
+  awakening = false;
+  particles = []; 
+}
+
+// ブラウザの自動再生制限（Autoplay Policy）を解除するためのクリックリスナー。
+// ユーザーが画面のどこかを最初にクリックした際、適切なBGMを再生開始する。
+window.addEventListener("click", () => {
+  const startModal = document.getElementById("startModal");
+  const storyModal = document.getElementById("storyModal");
+
+  // --- 再生をガードする条件群 ---
+  // 1. すでにゲーム本編が開始されている（タイトル画面ではない）
+  if (startModal.style.display === "none") return;
+
+  // 2. ユーザー設定でBGMがオフになっている
+  if (!bgmOn) return;
+
+  // 3. 物語（STORY）画面が表示されている
+  // ※ここでタイトル曲が鳴ると、物語用のBGM（bgm_story）と重なってしまうためガードが必須
+  if (storyModal.style.display === "flex") return;
+
+  // --- 再生処理 ---
+  if (bgmTitle.paused) {
+    // ユーザーのインタラクション（クリック）を起点に再生を試みる
+    bgmTitle.play().catch(e => {
+      // 開発環境や特定のブラウザ設定で再生が拒否された場合のログ出力
+      console.log("タイトルBGMの再生に失敗しました:", e);
+    });
+  }
+}, { once: false }); // モーダルの開閉で一時的に再生できない瞬間があるため、常時監視
+
+
+// ==========================================
+// タイトルでのBGM自動再生
+// 物語モーダル表示時には鳴らさないように修正
+// ==========================================
+function initTitleBGM() {
+  // 1. まずは自動再生を試みる（Electronならこれで鳴る）
+  const playPromise = bgmTitle.play();
+
+  if (playPromise !== undefined) {
+    playPromise.catch(error => {
+      console.log("Auto-play blocked. Waiting for user interaction.");
+
+      // クリックイベントを変数に保持して後で解除できるようにする
+      titleBgmClickHandler = () => {
+        const startModalVisible = document.getElementById("startModal").style.display !== "none";
+        const storyModalVisible = document.getElementById("storyModal").style.display !== "none";
+
+        // 物語モーダルが閉じている状態で、スタートモーダルが表示されている場合のみ再生
+        if (bgmTitle.paused && startModalVisible && !storyModalVisible) {
+          bgmTitle.play();
+        }
+      };
+
+      // クリックイベントは1回ではなく、物語モーダルの状態で無視されるよう常駐させる
+      window.addEventListener("click", titleBgmClickHandler, { once: false });
+      
+    });
+  }
+}
+
+// ページ読み込み完了時に実行
+window.onload = initTitleBGM;
+
+// 物語モーダルを表示する
+function showStoryModal() {
+  const storyModal = document.getElementById("storyModal");
+  const storyText = document.getElementById("storyText");
+
+  // story.js で定義された GAME_STORY_DATA を流し込む（色分け対応）
+  if (typeof GAME_STORY_DATA !== "undefined") {
+    const lines = GAME_STORY_DATA.split("\n");
+    let formatted = "";
+    let count = 0;
+
+    for (let line of lines) {
+      if (line.trim() === "") {
+        formatted += "<br>";
+        continue;
+      }
+
+      const mod = count % 4; // 4言語セット
+      if (mod === 1) {
+        // 简体字
+        formatted += `<span style="color:#f0d78a;">${line}</span><br>`;
+      } else if (mod === 2) {
+        // 繁体字
+        formatted += `<span style="color:#9fd8ff;">${line}</span><br>`;
+      } else if (mod === 3) {
+        // 日本語
+        formatted += `<span style="color:#a8ffb0;">${line}</span><br>`;
+      } else {
+        // 英語（白）
+        formatted += `<span style="color:#ffffff;">${line}</span><br>`;
+      }
+
+      count++;
+    }
+
+    storyText.innerHTML = formatted;
+  } else {
+    storyText.textContent = "（物語データが読み込まれていません）";
+  }
+
+  // ---------------------------
+  // タイトルBGMを停止し、さらに「勝手に鳴らないよう」フラグを制御
+  // ---------------------------
+  if (!bgmTitle.paused) {
+    bgmTitle.pause();
+    bgmTitle.currentTime = 0;
+  }
+  
+  // 重要：リスナー自体をこの時点で確実に削除する
+  if (titleBgmClickHandler) {
+    window.removeEventListener("click", titleBgmClickHandler);
+    titleBgmClickHandler = null;
+  }
+  
+  // BGM設定そのものを一時的にOFFにするか、
+  // titleBgmClickHandler が null になることで、
+  // initTitleBGM 内の listener が bgmTitle.play() を実行できなくなります。
+
+  // ---------------------------
+  // 物語BGM再生
+  // ---------------------------
+  const bgmStory = document.getElementById("bgmStory");
+  if (bgmStory.paused) {
+    bgmStory.currentTime = 0;
+    bgmStory.play().catch(e => console.log("再生制限:", e));
+  }
+
+  // ---------------------------
+  // モーダル表示
+  // ---------------------------
+  storyModal.style.display = "flex";
+
+  // STORY表示中フラグ
+  document.body.classList.add("story-open");
+
+  // スクロール位置を一番上に戻しておく（長い物語の場合の配慮）
+  storyText.scrollTop = 0;
+}
+
+// 物語モーダル下部のCLOSEボタンにてを閉じる
+function closeStoryModal() {
+  document.getElementById("storyModal").style.display = "none";
+
+  // STORY表示フラグ解除
+  document.body.classList.remove("story-open");
+
+  // 物語BGM停止
+  const bgmStory = document.getElementById("bgmStory");
+  if (!bgmStory.paused) {
+    bgmStory.pause();
+    bgmStory.currentTime = 0;
+  }
+
+  // タイトルBGMを再開
+  if (bgmOn && bgmTitle.paused) {
+    bgmTitle.play().catch(e => console.log("再生制限:", e));
+  }
+}
+
+// ゲーム中の戻るボタン処理（効果音を鳴らしてから本来の処理へ）
+async function onReturnButtonClick(){
+  // 効果音再生 + 0.3秒待機
+  await playBackSE();
+  // 待機後にゲームリセット
+  resetGame();
+}
+
+// STORY物語表示中の戻るボタン処理（効果音を鳴らしてから本来の処理へ）
+async function onStoryReturnClick(){
+  // 効果音再生 + 0.3秒待機
+  await playBackSE();
+  // 待機後にゲームリセット
+  closeStoryModal();
+}
+
+// ==========================================
+// ホリゾンタル・セレクター制御用
+// ==========================================
+const DIFF_SETTINGS = [
+  { id: "none",   label: "PvP：2人対戦",    desc: "2人対戦", color: "#ffffff" },
+  { id: "easy",   label: "EASY：初級",   desc: "初級", color: "#00ffcc" },
+  { id: "medium", label: "NORMAL：中級", desc: "中級",    color: "#ffcc00" },
+  { id: "hard",   label: "HARD：上級",   desc: "上級",  color: "#ff3300" },
+  { id: "master", label: "MASTER：達人",   desc: "達人", color: "#ff00ff" }
+];
+
+let currentDiffIndex = 1; // デフォルトはEASY(添字1)
+
+function changeDifficulty(dir) {
+  // インデックスの加減算とループ
+  currentDiffIndex = (currentDiffIndex + dir + DIFF_SETTINGS.length) % DIFF_SETTINGS.length;
+  
+  const setting = DIFF_SETTINGS[currentDiffIndex];
+  
+  // HTML要素の取得
+  const label = document.getElementById("diff-label");
+  const hiddenInput = document.getElementById("cpuLevelModal");
+  
+  // 値の更新
+  hiddenInput.value = setting.id; // ゲーム開始時に参照される隠し入力
+  
+  // 見た目の更新
+  applyDifficultyUI();
+
+  // 視覚演出（ふわっと動かす）
+  label.animate([
+    { opacity: 0.4, transform: "scale(0.9)" },
+    { opacity: 1, transform: "scale(1)" }
+  ], { duration: 150 });
+
+  // 切り替え時のSE（石の音を流用）
+  playSE(stoneSoundNormal);
+}
+
+// ==========================================
+// 煙霧モード・セレクター制御用
+// ==========================================
+let isFogEnabled = false; // 現在の状態
+
+function toggleFogMode(btn) {
+  // ボタン弾みアニメ
+  if (btn) {
+    btn.animate([
+      { opacity: 0.4, transform: "scale(0.9)" },
+      { opacity: 1,   transform: "scale(1)" }
+    ], {
+      duration: 150,
+      easing: "ease-out"
+    });
+  }
+
+  // 状態だけ変更する
+  isFogEnabled = !isFogEnabled;
+
+  // UIは専用関数に任せる
+  applyFogUI();
+
+  // 切り替え演出
+  const label = document.getElementById("fog-label");
+  label.animate([
+    { opacity: 0.5, transform: "scale(0.95)" },
+    { opacity: 1, transform: "scale(1)" }
+  ], { duration: 100 });
+
+  // SE再生
+  playSE(stoneSoundNormal);
+}
+
+// 難易度UI再適用関数（UI状態と内部状態の非同期防止）
+function applyDifficultyUI() {
+  const setting = DIFF_SETTINGS[currentDiffIndex];
+
+  const label = document.getElementById("diff-label");
+  const hiddenInput = document.getElementById("cpuLevelModal");
+
+  hiddenInput.value = setting.id;
+
+  label.textContent = setting.label;
+  label.style.color = setting.color;
+  label.style.textShadow = `0 0 15px ${setting.color}88`;
+}
+
+// 煙霧UI再適用関数（UI状態と内部状態の非同期防止）
+function applyFogUI() {
+  const label = document.getElementById("fog-label");
+  const hiddenInput = document.getElementById("hiddenModeTick");
+
+  if (isFogEnabled) {
+    label.textContent = "Smoke Battlefield／ON";
+    label.style.color = "#00bbff";
+    label.style.textShadow = "0 0 15px rgba(0, 187, 255, 0.8)";
+    hiddenInput.value = "on";
+  } else {
+    label.textContent = "Smoke Battlefield／OFF";
+    label.style.color = "#ffffff";
+    label.style.textShadow = "none";
+    hiddenInput.value = "off";
+  }
+}
+
+// 共通のSE再生関数
+function playSE(se){
+  if (!se) return;
+
+  try{
+    se.currentTime = 0;
+    const p = se.play();
+    if (p !== undefined) {
+      p.catch(e => console.log("SE再生失敗:", e));
+    }
+  }catch(e){
+    console.log("SEエラー:", e);
+  }
+}
+
+</script>
+
+</body>
+</html>
